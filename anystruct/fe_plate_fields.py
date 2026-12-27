@@ -1383,24 +1383,15 @@ def plot_plate_fields_3d(
     records = panel_3d_records(model, fields, field_values=field_values)
     fig = plt.figure(figsize=(9.0, 5.5), dpi=dpi)
     ax = fig.add_subplot(111, projection="3d")
-    scalar_values = _finite_field_values(field_values)
-    if scalar_values:
-        scalar_cmap_name = "RdYlGn_r" if cmap_name == "tab20" else cmap_name
-        cmap = plt.get_cmap(scalar_cmap_name)
-        value_min = min(min(scalar_values.values()), 0.0)
-        value_max = max(max(scalar_values.values()), 1.0)
-        if math.isclose(value_min, value_max):
-            value_max = value_min + 1.0
-        norm = matplotlib_colors.Normalize(vmin=value_min, vmax=value_max)
-    else:
+    norm, cmap = _usage_colour_scale(plt, field_values, cmap_name)
+    if norm is None:
         cmap = plt.get_cmap(cmap_name, max(len(records), 1))
-        norm = None
 
     all_points: list[Point3D] = []
     for record in records:
         value = record.get("value")
         if norm is not None:
-            color = cmap(norm(value)) if value is not None and math.isfinite(float(value)) else "0.82"
+            color = _usage_colour(value, norm, cmap)
         else:
             color = cmap(record["index"] % max(len(records), 1))
         collection = Poly3DCollection(
@@ -1414,9 +1405,7 @@ def plot_plate_fields_3d(
         all_points.extend(point for polygon in record["polygons"] for point in polygon)
         if annotate:
             centroid = record["centroid"]
-            label = record["field_id"].replace("field_", "")
-            if value is not None and math.isfinite(float(value)):
-                label = f"{label}\n{float(value):.2f}"
+            label = _usage_label(record["field_id"].replace("field_", ""), value)
             ax.text(centroid[0], centroid[1], centroid[2], label, fontsize=7, ha="center", va="center")
 
     _set_equal_3d_limits(ax, all_points)
@@ -2920,18 +2909,9 @@ def plot_plate_fields(
     inference = _infer_members_from_patches(model, patches) if patches else None
 
     fig, ax = plt.subplots(figsize=_plot_figure_size(fields), dpi=dpi)
-    scalar_values = _finite_field_values(field_values)
-    if scalar_values:
-        scalar_cmap_name = "RdYlGn_r" if cmap_name == "tab20" else cmap_name
-        cmap = plt.get_cmap(scalar_cmap_name)
-        value_min = min(min(scalar_values.values()), 0.0)
-        value_max = max(max(scalar_values.values()), 1.0)
-        if math.isclose(value_min, value_max):
-            value_max = value_min + 1.0
-        norm = matplotlib_colors.Normalize(vmin=value_min, vmax=value_max)
-    else:
+    norm, cmap = _usage_colour_scale(plt, field_values, cmap_name)
+    if norm is None:
         cmap = plt.get_cmap(cmap_name, max(len(fields), 1))
-        norm = None
 
     for index, field_item in enumerate(fields):
         lower_longitudinal, upper_longitudinal, lower_transverse, upper_transverse = _field_plot_bounds(
@@ -2943,7 +2923,7 @@ def plot_plate_fields(
         height = upper_transverse - lower_transverse
         field_value = None if field_values is None else field_values.get(field_item.field_id)
         if norm is not None:
-            color = cmap(norm(field_value)) if field_value is not None and math.isfinite(field_value) else "0.82"
+            color = _usage_colour(field_value, norm, cmap)
         else:
             color = cmap(index % max(len(fields), 1))
         ax.add_patch(
@@ -2958,9 +2938,7 @@ def plot_plate_fields(
             )
         )
         if annotate and width > 0.0 and height > 0.0:
-            label = field_item.field_id.replace("field_", "")
-            if field_value is not None and math.isfinite(field_value):
-                label = f"{label}\n{field_value:.2f}"
+            label = _usage_label(field_item.field_id.replace("field_", ""), field_value)
             ax.text(
                 lower_longitudinal + width / 2.0,
                 lower_transverse + height / 2.0,
@@ -3511,6 +3489,13 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
     return _find_usage_factor(result)
 
 
+def _cylinder_check_uf(value: object) -> float | None:
+    """UF of one cylinder check. An infinite or undefined number is a failed check, not a missing one."""
+    if isinstance(value, (int, float)) and not math.isfinite(value):
+        return math.inf
+    return _first_finite_float(value)
+
+
 def _find_cylinder_usage_factor(result: dict[str, Any]) -> float | None:
     values: list[float] = []
     for key in (
@@ -3520,12 +3505,12 @@ def _find_cylinder_usage_factor(result: dict[str, Any]) -> float | None:
         "Ring stiffened shell",
         "Heavy ring frame",
     ):
-        uf = _first_finite_float(result.get(key))
+        uf = _cylinder_check_uf(result.get(key))
         if uf is not None:
             values.append(uf)
     need_column = result.get("Need to check column buckling", False) is True
     if need_column:
-        column_uf = _first_finite_float(result.get("Column stability UF"))
+        column_uf = _cylinder_check_uf(result.get("Column stability UF"))
         if column_uf is not None:
             values.append(column_uf)
     return max(values) if values else None
@@ -3627,6 +3612,34 @@ def _first_finite_float(value: object) -> float | None:
         ]
         return max(values) if values else None
     return None
+
+
+def _usage_colour_scale(plt: Any, field_values: dict[str, float] | None, cmap_name: str) -> tuple[Any, Any]:
+    """Return (norm, colour map) for the field values, or (None, None) if no field has a value."""
+    from matplotlib import colors as matplotlib_colors
+
+    finite = _finite_field_values(field_values)
+    if not finite and not any(value == math.inf for value in (field_values or {}).values()):
+        return None, None
+    value_min = min([*finite.values(), 0.0])
+    value_max = max([*finite.values(), 1.0])
+    if math.isclose(value_min, value_max):
+        value_max = value_min + 1.0
+    cmap = plt.get_cmap("RdYlGn_r" if cmap_name == "tab20" else cmap_name)
+    return matplotlib_colors.Normalize(vmin=value_min, vmax=value_max), cmap
+
+
+def _usage_colour(value: float | None, norm: Any, cmap: Any) -> Any:
+    """Fields without a value are grey; a failed field (infinite) has the colour of the highest value."""
+    if value is not None and value == math.inf:
+        return cmap(1.0)
+    return cmap(norm(value)) if value is not None and math.isfinite(float(value)) else "0.82"
+
+
+def _usage_label(label: str, value: float | None) -> str:
+    if value is not None and value == math.inf:
+        return f"{label}\nFAIL"
+    return f"{label}\n{float(value):.2f}" if value is not None and math.isfinite(float(value)) else label
 
 
 def _finite_field_values(field_values: dict[str, float] | None) -> dict[str, float]:
