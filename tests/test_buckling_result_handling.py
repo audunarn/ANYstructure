@@ -207,3 +207,40 @@ def test_machine_learning_method_is_still_offered_and_can_be_selected():
     assert panel._FlatStructure._stf_end_support == "Sniped"
     assert panel._FlatStructure.method == "buckling"
     assert panel.get_buckling_results("DNV-RP-C201 - prescriptive")["Plate"]
+
+
+# ---- review round 1 ----------------------------------------------------------------------------------------------
+REFUSED = {"method": "SemiAnalytical S3/U3", "buckling UF": math.inf, "ultimate UF": math.inf, "selected UF": math.inf,
+           "available": False, "error": "slenderness", "plate lateral pressure UF": 0.23}
+
+
+def test_refused_calculation_has_no_usage_factor():
+    assert fields._selected_uf_from_buckling_result({"field_id": "a", "result": REFUSED}) is None
+    solved = {**REFUSED, "selected UF": 0.7, "ultimate UF": 0.7, "available": True, "plate lateral pressure UF": 0.9}
+    assert fields._selected_uf_from_buckling_result({"field_id": "a", "result": solved}) == 0.7
+
+
+def test_refused_field_is_reported_as_unavailable(monkeypatch):
+    monkeypatch.setattr(FlatStru, "get_buckling_results", lambda self, **_kwargs: dict(REFUSED))
+    from tests.test_fe_cylinder_fields import _orthogonally_stiffened_cylinder
+    field = fields.infer_cylinder_fields(_orthogonally_stiffened_cylinder())[0]
+    stress = fields.CylinderStress(field.field_id, -10.0, 0.0, 0.0, 0.0, 1, "test")
+    record = fields.calculate_cylinder_buckling([field], [stress], calculation_method="SemiAnalytical S3/U3",
+                                                pressure_mpa=0.01)[0]
+    assert record["available"] is False and record["usage_factor"] is None and record["error"] == "slenderness"
+
+
+@pytest.mark.parametrize("name", ["float32", "float64"])
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_failed_numpy_values_govern(name, value):
+    number = getattr(pytest.importorskip("numpy"), name)(value)
+    result = {"Unstiffened shell": 0.3, "Ring stiffened shell": number}
+    assert fields._selected_uf_from_buckling_result({"result": result}) == math.inf
+
+
+def test_candidate_at_the_acceptance_limit_is_not_solved_again():
+    def predict(_rows):
+        raise AssertionError("solved again")
+    structure = _flat(0.2)._FlatStructure
+    vector = op._with_design_yield_usage([([structure, None], 200.0)], [[0.5, 0.5, 1.0, 0.5]], predict)[0]
+    assert list(vector) == [0.5, 0.5, 1.0, 0.5]

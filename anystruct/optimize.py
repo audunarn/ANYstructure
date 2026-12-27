@@ -1872,7 +1872,7 @@ def _with_design_yield_usage(rows, vectors, predict):
     for idx, (calc_object, lat_press) in enumerate(rows):
         structure = calc_object[0] if isinstance(calc_object, (list, tuple)) else calc_object
         buckling, ultimate, valid, acceptance = vectors[idx, 0:4]
-        if valid != 1 or acceptance == 1 or min(buckling, ultimate) > acceptance:
+        if valid != 1 or acceptance == 1 or min(buckling, ultimate) >= acceptance:
             continue
         if has_lateral_pressure(structure, lat_press):
             index.append(idx)

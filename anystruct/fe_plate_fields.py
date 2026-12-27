@@ -3483,6 +3483,9 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
     result = item.get("result", item)
     if not isinstance(result, dict):
         return _first_finite_float(result)
+    if result.get("selected UF") is not None and _safe_float(result["selected UF"]) is None:
+        # The method gave no usage factor. Other keys, such as the separate 'plate lateral pressure UF', do not replace it.
+        return None
     cylinder_uf = _find_cylinder_usage_factor(result)
     if cylinder_uf is not None:
         return cylinder_uf
@@ -3491,8 +3494,11 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
 
 def _cylinder_check_uf(value: object) -> float | None:
     """UF of one cylinder check. An infinite or undefined number is a failed check, not a missing one."""
-    if isinstance(value, (int, float)) and not math.isfinite(value):
-        return math.inf
+    try:
+        if not math.isfinite(value):  # also NumPy scalars
+            return math.inf
+    except TypeError:
+        pass
     return _first_finite_float(value)
 
 
