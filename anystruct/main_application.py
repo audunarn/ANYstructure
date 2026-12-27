@@ -30,7 +30,7 @@ try:
     import anystruct.grid_window as grid_window
     from anystruct.helper import *
     import anystruct.optimize as op
-    from anystruct.semianalytical_design import design_usage_factors
+    from anystruct.semianalytical_design import design_usage_factors, design_usage_note
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -70,7 +70,7 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.grid_window as grid_window
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as op
-    from ANYstructure.anystruct.semianalytical_design import design_usage_factors
+    from ANYstructure.anystruct.semianalytical_design import design_usage_factors, design_usage_note
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -6072,6 +6072,8 @@ class Application():
         if panel is not None and panel.usage_factor is not None:
             uf_min, uf_max = self._fea_uf_color_limits()
             value = max(min(float(panel.usage_factor), uf_max), uf_min)
+            if fe_plate_fields.failed_separate_check(panel):
+                value = uf_max
             if hasattr(tkinter_3d_canvas, '_interpolate_thickness_color'):
                 return tkinter_3d_canvas._interpolate_thickness_color(value, uf_min, uf_max)
             rgba = plt.get_cmap('jet')((value - uf_min) / max(uf_max - uf_min, 1.0e-9))
@@ -8361,11 +8363,10 @@ class Application():
                                 buckling_uf_txt = f"{buckling_uf:.3f}"
                                 ultimate_uf_txt = f"{ultimate_uf:.3f}"
 
-                                if buckling_uf_raw is not None:
-                                    buckling_uf_txt += f"  ({buckling_uf_raw:.3f} x {semi_analytical_mat_fac:.2f})"
-
-                                if ultimate_uf_raw is not None:
-                                    ultimate_uf_txt += f"  ({ultimate_uf_raw:.3f} x {semi_analytical_mat_fac:.2f})"
+                                buckling_uf_txt += ' ' + design_usage_note(
+                                    buckling_uf, buckling_uf_raw, float(semi_analytical_mat_fac))
+                                ultimate_uf_txt += ' ' + design_usage_note(
+                                    ultimate_uf, ultimate_uf_raw, float(semi_analytical_mat_fac))
                             else:
                                 buckling_uf_txt = 'invalid/unsupported'
                                 ultimate_uf_txt = 'invalid/unsupported'

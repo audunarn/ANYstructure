@@ -244,3 +244,45 @@ def test_candidate_at_the_acceptance_limit_is_not_solved_again():
     structure = _flat(0.2)._FlatStructure
     vector = op._with_design_yield_usage([([structure, None], 200.0)], [[0.5, 0.5, 1.0, 0.5]], predict)[0]
     assert list(vector) == [0.5, 0.5, 1.0, 0.5]
+
+
+# ---- review round 2 ----------------------------------------------------------------------------------------------
+class _Panel:
+    field_id = "field_1"
+    usage_factor = 0.657
+
+    def __init__(self, **result):
+        self.buckling_result = {"result": {"selected UF": 0.657, **result}}
+
+
+def test_failed_plate_pressure_check_is_shown_next_to_the_usage_factor():
+    failed = _Panel(**{"plate lateral pressure UF": 1.009337, "plate lateral pressure OK": False})
+    assert fields.failed_separate_check(failed) == "plate bending under lateral pressure, UF 1.0093"
+    lines = fields.format_panel_buckling_details(failed).splitlines()
+    governing = next(i for i, line in enumerate(lines) if line.startswith("Governing UF"))
+    assert lines[governing + 1] == "SEPARATE CHECK FAILED: plate bending under lateral pressure, UF 1.0093"
+
+
+def test_passed_or_absent_plate_pressure_check_adds_nothing():
+    passed = _Panel(**{"plate lateral pressure UF": 0.9, "plate lateral pressure OK": True})
+    for panel in (passed, _Panel(), None):
+        assert fields.failed_separate_check(panel) is None
+    assert "SEPARATE CHECK" not in fields.format_panel_buckling_details(passed)
+
+
+def test_field_with_failed_pressure_check_has_the_colour_of_a_failed_field():
+    from types import SimpleNamespace
+    main = pytest.importorskip("anystruct.main_application")
+    app = SimpleNamespace(_fea_color_code=SimpleNamespace(get=lambda: True), _fea_uf_color_limits=lambda: (0.0, 1.0))
+    colour = lambda panel: main.Application._fea_panel_canvas_color(app, panel, 0)
+    failed, passed = _Panel(**{"plate lateral pressure OK": False, "plate lateral pressure UF": 1.01}), _Panel()
+    at_limit = _Panel()
+    at_limit.usage_factor = 1.0
+    assert colour(failed) == colour(at_limit) != colour(passed)
+
+
+def test_design_usage_note_only_shows_a_product_that_is_true():
+    from anystruct.semianalytical_design import design_usage_note
+    assert design_usage_note(0.575, 0.5, 1.15) == " (0.500 x 1.15)"
+    assert design_usage_note(1.029, 0.803, 1.15) == " (solved with fy / 1.15; nominal yield 0.803)"
+    assert design_usage_note(0.575, None, 1.15) == ""

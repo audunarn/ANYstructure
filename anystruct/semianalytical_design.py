@@ -8,6 +8,15 @@ import copy
 import math
 
 
+def design_usage_note(usage, raw, material_factor):
+    """Text after a design usage factor that tells how it follows from the one with the nominal yield stress."""
+    if raw is None:
+        return ""
+    if math.isclose(usage, raw * material_factor, rel_tol=1e-9):
+        return f" ({raw:.3f} x {material_factor:.2f})"
+    return f" (solved with fy / {material_factor:.2f}; nominal yield {raw:.3f})"
+
+
 def has_lateral_pressure(structure, pressure_kpa):
     factor = getattr(structure, "_lat_load_factor", None)
     return float(pressure_kpa or 0.0) * (1.0 if factor is None else float(factor)) != 0.0

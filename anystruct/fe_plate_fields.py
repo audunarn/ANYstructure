@@ -849,6 +849,17 @@ def _format_result_tree(value: dict[str, Any], indent: int = 1) -> list[str]:
     return lines
 
 
+def failed_separate_check(panel: Any) -> str | None:
+    """Failed check that is not part of the usage factor of the panel, as text.
+
+    The SemiAnalytical method reports plate bending under lateral pressure separately, as PULS does.
+    """
+    result = (getattr(panel, "buckling_result", None) or {}).get("result")
+    if not isinstance(result, dict) or result.get("plate lateral pressure OK", True):
+        return None
+    return f"plate bending under lateral pressure, UF {result.get('plate lateral pressure UF', math.nan):.4f}"
+
+
 def format_panel_buckling_details(panel: Any, uf_basis: str | None = None) -> str:
     """Return a readable multi-line report of all UFs/details for one FE panel.
 
@@ -876,6 +887,9 @@ def format_panel_buckling_details(panel: Any, uf_basis: str | None = None) -> st
     usage_factor = getattr(panel, "usage_factor", None)
     lines.append(f"Governing UF: {'-' if usage_factor is None else f'{usage_factor:.4f}'}")
 
+    failed_check = failed_separate_check(panel)
+    if failed_check:
+        lines.append(f"SEPARATE CHECK FAILED: {failed_check}")
     result = result_record.get("result")
     if isinstance(result, dict) and result:
         lines.append("")
