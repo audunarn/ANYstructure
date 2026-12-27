@@ -324,7 +324,7 @@ def test_dependency_and_gui_wiring_is_declared_in_release_surfaces():
         "2ccef378c3efb4ba3a9957b9ab896ac8fc454b9d": "ANYmesh",
         "409754bd1289d635a7717179b0addd6797f9f25b": "ANYfileIO",
         "f54e3cde5abf70cb8c989eb106119eedd3e33025": "ANYfeSolver",
-        "a871d5a3c466666b79f3ce3a015a2cfd7534376b": "ANYbuckling",
+        "a47847adccd5232e8b15a8f875f7b3ea26100a29": "ANYbuckling",
         "2caa92325885938c594f27145ed16069d807e364": "ANYtk3D",
     }
     for ref, repository in final_graph_refs.items():
