@@ -6069,11 +6069,10 @@ class Application():
     def _fea_panel_canvas_color(self, panel, index):
         if not bool(self._fea_color_code.get()):
             return '#cfd6df'
-        if panel is not None and panel.usage_factor is not None:
+        failed_check = panel is not None and fe_plate_fields.failed_separate_check(panel) is not None
+        if failed_check or (panel is not None and panel.usage_factor is not None):
             uf_min, uf_max = self._fea_uf_color_limits()
-            value = max(min(float(panel.usage_factor), uf_max), uf_min)
-            if fe_plate_fields.failed_separate_check(panel):
-                value = uf_max
+            value = uf_max if failed_check else max(min(float(panel.usage_factor), uf_max), uf_min)
             if hasattr(tkinter_3d_canvas, '_interpolate_thickness_color'):
                 return tkinter_3d_canvas._interpolate_thickness_color(value, uf_min, uf_max)
             rgba = plt.get_cmap('jet')((value - uf_min) / max(uf_max - uf_min, 1.0e-9))

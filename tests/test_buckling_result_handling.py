@@ -279,6 +279,11 @@ def test_field_with_failed_pressure_check_has_the_colour_of_a_failed_field():
     at_limit = _Panel()
     at_limit.usage_factor = 1.0
     assert colour(failed) == colour(at_limit) != colour(passed)
+    failed.usage_factor = None          # the solver refused the panel, but the pressure check failed for certain
+    assert colour(failed) == colour(at_limit)
+    unavailable = _Panel()
+    unavailable.usage_factor = None
+    assert colour(unavailable) == colour(None) == "#d9d9d9"
 
 
 def test_design_usage_note_only_shows_a_product_that_is_true():
