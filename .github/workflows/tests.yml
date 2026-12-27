@@ -72,7 +72,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: audunarn/ANYbuckling
-          ref: a871d5a3c466666b79f3ce3a015a2cfd7534376b
+          ref: a47847adccd5232e8b15a8f875f7b3ea26100a29
           path: .ecosystem/ANYbuckling
 
       - name: Check out ANYtk3D
@@ -187,7 +187,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: audunarn/ANYbuckling
-          ref: a871d5a3c466666b79f3ce3a015a2cfd7534376b
+          ref: a47847adccd5232e8b15a8f875f7b3ea26100a29
           path: .ecosystem/ANYbuckling
 
       - name: Check out ANYtk3D

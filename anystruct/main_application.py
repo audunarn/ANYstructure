@@ -30,6 +30,7 @@ try:
     import anystruct.grid_window as grid_window
     from anystruct.helper import *
     import anystruct.optimize as op
+    from anystruct.semianalytical_design import design_usage_factors, design_usage_note
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -69,6 +70,7 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.grid_window as grid_window
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as op
+    from ANYstructure.anystruct.semianalytical_design import design_usage_factors, design_usage_note
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -5600,8 +5602,14 @@ class Application():
                         float(semi_analytical_result.get('ultimate_usage_factor', float('inf')))
                         if semi_analytical_valid else float('inf')
                     )
-                    semi_analytical_buc_uf = semi_analytical_buc_raw * semi_analytical_mat_fac
-                    semi_analytical_ult_uf = semi_analytical_ult_raw * semi_analytical_mat_fac
+                    semi_analytical_buc_uf, semi_analytical_ult_uf, refusal = design_usage_factors(
+                        op.semi_analytical, all_obj, design_pressure, semi_analytical_mat_fac,
+                        semi_analytical_buc_raw, semi_analytical_ult_raw,
+                    )
+                    if refusal:
+                        semi_analytical_valid = False
+                        semi_analytical_error = f'solve with fy/gamma_M refused: {refusal}'
+                        semi_analytical_result['valid_label'] = 'SemiAnalytical S3/U3 unsupported or invalid'
                     semi_analytical_acceptance = 1.0
                     semi_analytical_diagnostics = semi_analytical_result.get('result', {}).get('diagnostics', {})
                     semi_analytical_buckling = semi_analytical_diagnostics.get('buckling', {})
@@ -6061,9 +6069,10 @@ class Application():
     def _fea_panel_canvas_color(self, panel, index):
         if not bool(self._fea_color_code.get()):
             return '#cfd6df'
-        if panel is not None and panel.usage_factor is not None:
+        failed_check = panel is not None and fe_plate_fields.failed_separate_check(panel) is not None
+        if failed_check or (panel is not None and panel.usage_factor is not None):
             uf_min, uf_max = self._fea_uf_color_limits()
-            value = max(min(float(panel.usage_factor), uf_max), uf_min)
+            value = uf_max if failed_check else max(min(float(panel.usage_factor), uf_max), uf_min)
             if hasattr(tkinter_3d_canvas, '_interpolate_thickness_color'):
                 return tkinter_3d_canvas._interpolate_thickness_color(value, uf_min, uf_max)
             rgba = plt.get_cmap('jet')((value - uf_min) / max(uf_max - uf_min, 1.0e-9))
@@ -8353,11 +8362,10 @@ class Application():
                                 buckling_uf_txt = f"{buckling_uf:.3f}"
                                 ultimate_uf_txt = f"{ultimate_uf:.3f}"
 
-                                if buckling_uf_raw is not None:
-                                    buckling_uf_txt += f"  ({buckling_uf_raw:.3f} x {semi_analytical_mat_fac:.2f})"
-
-                                if ultimate_uf_raw is not None:
-                                    ultimate_uf_txt += f"  ({ultimate_uf_raw:.3f} x {semi_analytical_mat_fac:.2f})"
+                                buckling_uf_txt += ' ' + design_usage_note(
+                                    buckling_uf, buckling_uf_raw, float(semi_analytical_mat_fac))
+                                ultimate_uf_txt += ' ' + design_usage_note(
+                                    ultimate_uf, ultimate_uf_raw, float(semi_analytical_mat_fac))
                             else:
                                 buckling_uf_txt = 'invalid/unsupported'
                                 ultimate_uf_txt = 'invalid/unsupported'

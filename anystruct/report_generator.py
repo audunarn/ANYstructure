@@ -23,10 +23,12 @@ try:
     import anystruct.example_data as test
     import anystruct.helper as hlp
     import anystruct.line_structure as line_structure
+    from anystruct.semianalytical_design import design_usage_note
 except ModuleNotFoundError:
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.line_structure as line_structure
+    from ANYstructure.anystruct.semianalytical_design import design_usage_note
 
 
 def create_report(input_data):
@@ -293,10 +295,8 @@ class LetterMaker(object):
                             ult_raw = semi_analytical.get('ultimate UF raw', None)
                             buc_text = str(round(semi_analytical.get('buckling UF', float('inf')), 3))
                             ult_text = str(round(semi_analytical.get('ultimate UF', float('inf')), 3))
-                            if buc_raw is not None:
-                                buc_text += ' (' + str(round(buc_raw, 3)) + ' x ' + str(round(mat_fac, 3)) + ')'
-                            if ult_raw is not None:
-                                ult_text += ' (' + str(round(ult_raw, 3)) + ' x ' + str(round(mat_fac, 3)) + ')'
+                            buc_text += design_usage_note(semi_analytical.get('buckling UF', float('inf')), buc_raw, mat_fac)
+                            ult_text += design_usage_note(semi_analytical.get('ultimate UF', float('inf')), ult_raw, mat_fac)
                             textobject.setFillColor(
                                 'red' if semi_analytical_colors.get('buckling', 'red') == 'red' else 'black'
                             )

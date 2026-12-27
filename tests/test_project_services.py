@@ -1062,7 +1062,11 @@ def test_project_hydration_service_preserves_conical_cylinder_geometry_and_force
     assert reloaded.ShellObj.cone_length == pytest.approx(5.0)
     assert reloaded._cone_M2sd == pytest.approx(1000)
     assert details["equivalent radius"] == pytest.approx(5.869678440936948)
-    assert details["governing radius"] == pytest.approx(4.0)
+    # External pressure 0.1 MPa: the hoop stress p r / t_e, and with it the usage, is highest at the wide end.
+    # At the narrow end the usage is 1.519.
+    assert details["governing radius"] == pytest.approx(6.5)
+    assert details["shsd"] == pytest.approx(-0.1e6 * 6.5 / details["te"])
+    assert details["UF unstiffened conical shell"] == pytest.approx(2.38835, rel=1e-5)
 
 
 def test_project_open_service_assembles_transfer_and_hydrated_objects():

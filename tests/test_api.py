@@ -128,7 +128,13 @@ def test_flat_structure_api_selects_all_buckling_methods():
     assert semi["panel family"] == "S3"
     assert semi["available"] is True
     assert semi["valid prediction"] == 1
-    assert semi["buckling UF"] == pytest.approx(0.7962763046223863)
+    # With pressure the design value is the solve with fy / gamma_M, if that is larger than UF * gamma_M.
+    reduced = _configured_stiffened_flat()
+    reduced.set_material(mat_yield=355 / 1.15, emodule=210000, material_factor=1.0, poisson=0.3)
+    reduced.set_buckling_parameters(calculation_method="SemiAnalytical S3/U3", buckling_acceptance="buckling")
+    assert semi["buckling UF"] == pytest.approx(max(semi["buckling UF raw"] * 1.15,
+                                                    reduced.get_buckling_results()["buckling UF"]))
+    assert semi["buckling UF"] < 1
     assert semi["CSR"] == [1, 1, 1, 1]
     assert semi["CSR color"] == "green"
     assert semi["CSR requirement"]["within_csr_proportions"] is True
@@ -323,7 +329,9 @@ def test_cylinder_api_returns_unstiffened_shell_buckling_golden_result():
     assert results["Unstiffened shell"] == pytest.approx(0.8455659884505807)
     assert results["Longitudinal stiffened shell"] is None
     assert results["Ring stiffened shell"] is None
-    assert results["Column stability UF"] is None
+    # The column check does not apply to this short cylinder; its value is reported for information.
+    assert results["Need to check column buckling"] is False
+    assert results["Column stability check"] is True
 
 
 def test_cylinder_api_returns_unstiffened_conical_shell_buckling_result():
@@ -340,11 +348,13 @@ def test_cylinder_api_returns_unstiffened_conical_shell_buckling_result():
     results = cyl.get_buckling_results()
     details = results["Unstiffened conical shell detailed"]
 
-    assert results["Unstiffened conical shell"] == pytest.approx(1.5186769907266833)
+    # External pressure governs at the wide end. Hand calculation with RP-C202 3.4 and 4.2, lateral pressure psi = 4:
+    # sj 31.58 MPa, fE,h 26.04 MPa, lambda_s 4.20, gamma_M 1.45.
+    assert results["Unstiffened conical shell"] == pytest.approx(2.2738, rel=2e-3)
     assert results["Unstiffened shell"] is None
     assert details["equivalent radius"] == pytest.approx(5.869678440936948)
     assert details["equivalent length"] == pytest.approx(5.5901699437494745)
-    assert details["governing radius"] == pytest.approx(4.0)
+    assert details["governing radius"] == pytest.approx(6.5)
 
 
 def test_cylinder_api_accepts_labelled_conical_domain():
