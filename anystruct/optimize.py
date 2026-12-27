@@ -17,10 +17,12 @@ try:
     import anystruct.calc_structure as calc
     import anystruct.helper as hlp
     import anystruct.calculate_semianalytical as semi_analytical
+    from anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
 except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.calculate_semianalytical as semi_analytical
+    from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
 
 
 DEFAULT_USE_SEMIANALYTICAL_SPEED_STAGING = True
@@ -1857,9 +1859,63 @@ def _get_semi_analytical_input_for_optimization(calc_object, lat_press):
     )
 
 
+def _with_design_yield_usage(rows, vectors, predict):
+    """
+    Correct [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit] of candidates with lateral pressure.
+
+    The acceptance limit is 1 / gamma_M, which is only right when all loads are scaled. The pressure is not, so
+    candidates that would be accepted are solved again with fy / gamma_M (see semianalytical_design). The result is
+    converted back to the same acceptance limit. rows are (calc_object, lat_press); predict solves a list of them.
+    """
+    vectors = np.array(vectors, dtype=float)
+    index, reduced_rows = [], []
+    for idx, (calc_object, lat_press) in enumerate(rows):
+        structure = calc_object[0] if isinstance(calc_object, (list, tuple)) else calc_object
+        buckling, ultimate, valid, acceptance = vectors[idx, 0:4]
+        if valid != 1 or acceptance == 1 or min(buckling, ultimate) > acceptance:
+            continue
+        if has_lateral_pressure(structure, lat_press):
+            index.append(idx)
+            reduced_rows.append(([with_design_yield(structure, 1.0 / acceptance), None], lat_press))
+    if index:
+        for idx, reduced in zip(index, predict(reduced_rows)):
+            acceptance = vectors[idx, 3]
+            if reduced[2] == 1 and not np.isnan(reduced[0:2]).any():
+                vectors[idx, 0:2] = np.maximum(vectors[idx, 0:2], np.asarray(reduced[0:2]) * acceptance)
+            else:
+                vectors[idx, 0:3] = float('inf'), float('inf'), 0.0
+    return vectors
+
+
 def _predict_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
     """
-    Return [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit].
+    Return [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit], also valid with lateral pressure.
+    """
+    def predict(rows):
+        return [_solve_semi_analytical_uf(item, press, 1.0, selected_method, cache) for item, press in rows]
+
+    vector = _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance, selected_method, cache)
+    return _with_design_yield_usage([(calc_object, lat_press)], [vector], predict)[0]
+
+
+def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
+    """
+    The same as _predict_semi_analytical_uf for a list of (calc_object, x, lat_press).
+    """
+    cache = {}
+
+    def predict(rows, acceptance=1.0):
+        if hasattr(semi_analytical, 'predict_anystructure_uf_batch'):
+            return semi_analytical.predict_anystructure_uf_batch(rows, default_acceptance=acceptance, cache=cache)
+        return [_solve_semi_analytical_uf(item, press, acceptance, cache=cache) for item, press in rows]
+
+    rows = [(calc_object, lat_press) for calc_object, _x, lat_press in to_run]
+    return _with_design_yield_usage(rows, predict(rows, default_acceptance), predict)
+
+
+def _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
+    """
+    Return [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit] of one solve with the given yield stress.
     """
     result = np.array([float('inf'), float('inf'), 0.0, float(default_acceptance)], dtype=float)
 
@@ -3014,9 +3070,10 @@ def stress_scaling_cylinder(x1, x2, stress1):
     A1 = hw1 * tw1 + b1 * tf1
     A2 = hw2 * tw2 + b2 * tf2
     # Axial stress changes by equivalent thickness
+    # (without stiffeners the area is 0 and the spacing is not used)
 
-    thk_eq1 = t1 + 0 if s1 == 0 else A1 / s1
-    thk_eq2 = t2 + 0 if s2 == 0 else A2 / s2
+    thk_eq1 = t1 + (0 if A1 == 0 or s1 == 0 else A1 / s1)
+    thk_eq2 = t2 + (0 if A2 == 0 or s2 == 0 else A2 / s2)
 
     # Moment stress changes by difference in moment of inertia
 
@@ -3184,21 +3241,8 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
                            calc_object_pl[1]]
             to_run.append((calc_object, x, lat_press))
 
-        if len(to_run) > 0 and hasattr(semi_analytical, 'predict_anystructure_uf_batch'):
-            sort_again[:, 0:4] = semi_analytical.predict_anystructure_uf_batch(
-                to_run,
-                default_acceptance=puls_acceptance,
-                cache={},
-            )
-        else:
-            local_cache = {}
-            for idx, (calc_object, x, this_lat_press) in enumerate(to_run):
-                sort_again[idx, 0:4] = _predict_semi_analytical_uf(
-                    calc_object,
-                    this_lat_press,
-                    puls_acceptance,
-                    cache=local_cache,
-                )
+        if len(to_run) > 0:
+            sort_again[:, 0:4] = _predict_semi_analytical_uf_batch(to_run, puls_acceptance)
 
         PULSrun = None
 

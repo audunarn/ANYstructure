@@ -30,6 +30,7 @@ try:
     import anystruct.grid_window as grid_window
     from anystruct.helper import *
     import anystruct.optimize as op
+    from anystruct.semianalytical_design import design_usage_factors
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -69,6 +70,7 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.grid_window as grid_window
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as op
+    from ANYstructure.anystruct.semianalytical_design import design_usage_factors
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -5600,8 +5602,14 @@ class Application():
                         float(semi_analytical_result.get('ultimate_usage_factor', float('inf')))
                         if semi_analytical_valid else float('inf')
                     )
-                    semi_analytical_buc_uf = semi_analytical_buc_raw * semi_analytical_mat_fac
-                    semi_analytical_ult_uf = semi_analytical_ult_raw * semi_analytical_mat_fac
+                    semi_analytical_buc_uf, semi_analytical_ult_uf, refusal = design_usage_factors(
+                        op.semi_analytical, all_obj, design_pressure, semi_analytical_mat_fac,
+                        semi_analytical_buc_raw, semi_analytical_ult_raw,
+                    )
+                    if refusal:
+                        semi_analytical_valid = False
+                        semi_analytical_error = f'solve with fy/gamma_M refused: {refusal}'
+                        semi_analytical_result['valid_label'] = 'SemiAnalytical S3/U3 unsupported or invalid'
                     semi_analytical_acceptance = 1.0
                     semi_analytical_diagnostics = semi_analytical_result.get('result', {}).get('diagnostics', {})
                     semi_analytical_buckling = semi_analytical_diagnostics.get('buckling', {})
