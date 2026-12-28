@@ -170,6 +170,7 @@ class CreateOptimizeMultipleWindow():
 
         self._opt_results = {}
         self._made_for = {}  # line: its state when its result was made
+        self._searched_with = {}  # line: the main window's material factor and method of its search
         self._opt_actual_running_time = tk.Label(self._frame, text='')
 
         tk.Frame(self._frame, width=770, height=5, bg="grey", colormap="new").place(x=20, y=95)
@@ -857,6 +858,7 @@ class CreateOptimizeMultipleWindow():
         '''
         self.run_button.config(bg='white')
         self._opt_results = {}
+        self._searched_with = {}
         t_start = time.time()
 
         self.progress_bar.config(maximum=len(self._active_lines))
@@ -888,6 +890,7 @@ class CreateOptimizeMultipleWindow():
             init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
             if getattr(self, 'app', None) is not None:
                 self._made_for[line] = solver_feedback.line_state(self.app, line)
+                self._searched_with[line] = solver_feedback.main_window_choice(self.app)
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
@@ -2091,6 +2094,11 @@ class CreateOptimizeMultipleWindow():
                     return
 
             if not solver_feedback.may_install(self.app, [(line, self._made_for.get(line)) for line in to_return]):
+                return
+
+            if not solver_feedback.accepts_present_choice(
+                    self.app, {line: result[0] for line, result in to_return.items()}, self._searched_with,
+                    self._frame):
                 return
 
             self.app.on_close_opt_multiple_window(to_return)

@@ -3,6 +3,7 @@
 Nothing here changes a usage factor or a pass/fail decision.
 """
 import contextlib
+import copy
 import functools
 import gc
 import math
@@ -521,6 +522,67 @@ def set_input(variable, value):
     variable.set(value)
     if 'get' in vars(variable):
         variable.get = _reader(type(variable).get(variable), None)
+
+
+def main_window_choice(app):
+    """(material factor, method) as chosen in the main window."""
+    return float(app._new_material_factor.get()), app._new_buckling_method.get()
+
+
+def main_window_usage(app, line, accepted):
+    """
+    The buckling usage factor the main window would show for the accepted panel on the line with its present material
+    factor and method; None if it shows none.
+    """
+    bundle = app._line_to_struc[line]
+    factor, method = main_window_choice(app)
+    panel = copy.deepcopy(accepted)
+    for part in (panel.Plate, panel.Stiffener, panel.Girder):
+        if part is not None:
+            part.mat_factor = factor
+    panel.need_recalc = True
+    own, logged = bundle[0], app._state_logger.get(line)
+    bundle[0] = panel
+    try:
+        state = app.get_color_and_calc_state(current_line=line, active_line_only=True)
+        valid = {'SemiAnalytical S3/U3': 'SemiAnalytical valid',
+                 'ML-Numeric (PULS based)': 'ML buckling numeric valid'}.get(method)
+        if valid is not None and state[valid][line].get('valid prediction') != 1:
+            return None
+        return state['utilization'][line]['active buckling']
+    except Exception:  # the question says that there is none
+        return None
+    finally:
+        bundle[0] = own
+        if logged is None:
+            app._state_logger.pop(line, None)
+        else:
+            app._state_logger[line] = logged
+
+
+def accepts_present_choice(app, accepted, searched_with, parent):
+    """
+    accepted is {line: panel} and searched_with {line: (material factor, method)} of the search. If the main window now
+    has another choice, the user is told, with the usage factor by it, and chooses whether to install.
+    """
+    from tkinter import messagebox
+    present = main_window_choice(app)
+    rows = []
+    for line, panel in accepted.items():
+        factor, method = searched_with[line]
+        if same_state(_plain([factor, method]), _plain(list(present))):
+            continue
+        usage_factor = usage_text(main_window_usage(app, line, panel), False)
+        rows.append(f'{line} was searched with material factor {factor:g} and method "{method}": usage factor '
+                    f'{usage_factor} by the present choice.')
+    if not rows:
+        return True
+    return messagebox.askyesno(
+        title='Another choice in the main window',
+        message=f'The main window now has material factor {present[0]:g} and method "{present[1]}".\n\n'
+                + '\n'.join(rows) + '\n\nReturn installs the panel(s) with the material factor of the search.'
+                                     '\n\nInstall anyway?',
+        parent=parent)
 
 
 def one_search(method):

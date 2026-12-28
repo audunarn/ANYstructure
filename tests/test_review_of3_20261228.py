@@ -239,4 +239,64 @@ def test_what_counts_as_unchanged(first, second, same):
     assert solver_feedback.same_state(second, first) is same
 
 
+# -- 4. another material factor or method in the main window is asked about ------------------------------------------
+def _asked(tk, window, monkeypatch, answer):
+    questions = []
+
+    def ask(*args, **kwargs):
+        questions.append(kwargs.get('message', ''))
+        return answer
+
+    monkeypatch.setattr(tk.messagebox, 'askyesno', ask)
+    window.save_and_close()
+    return questions
+
+
+CHANGES = {'material factor': lambda app: app._new_material_factor.set(2.0),
+           'method': lambda app: app._new_buckling_method.set(r4.SEMI)}
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('what', CHANGES)
+@pytest.mark.parametrize('multiple', [False, True], ids=['single', 'multiple'])
+def test_return_asks_after_another_choice_in_the_main_window(application, what, multiple, monkeypatch):
+    tk, app = application
+    if multiple:
+        window = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+        window._new_processes.set(1)
+        window.run_optimizaion()
+    else:
+        window = of2._searched(tk, app)
+    CHANGES[what](app)
+    before = r4._model(app)
+    questions = _asked(tk, window, monkeypatch, False)
+    assert len(questions) == 1 and window._frame.winfo_exists() and r4._model(app) == before
+    question = questions[0]
+    assert 'usage factor' in question and ('2' if what == 'material factor' else 'SemiAnalytical') in question
+    assert 'not available' not in question, question
+    assert len(_asked(tk, window, monkeypatch, True)) == 1
+    assert not window._frame.winfo_exists() and r4._model(app) != before
+
+
+@pytest.mark.gui
+def test_the_usage_factor_of_the_question_is_that_of_the_main_window_after_return(application, monkeypatch):
+    tk, app = application
+    window = of2._searched(tk, app)
+    app._new_material_factor.set(2.0)
+    question = _asked(tk, window, monkeypatch, True)[0]
+    line = app._line_to_struc['line3'][0]
+    for part in (line.Plate, line.Stiffener):
+        part.mat_factor = 2.0
+    line.need_recalc = True
+    state = app.get_color_and_calc_state(current_line='line3', active_line_only=True)
+    assert f"usage factor {state['utilization']['line3']['active buckling']:.3f}" in question
+
+
+@pytest.mark.gui
+def test_return_asks_nothing_with_the_same_choice(application, monkeypatch):
+    tk, app = application
+    window = of2._searched(tk, app)
+    assert not _asked(tk, window, monkeypatch, False)
+
+
 # -- 6. the study test notices a wrong cost: see test_review_of2_20261228 ----------------------------------------------

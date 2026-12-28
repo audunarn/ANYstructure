@@ -1268,7 +1268,9 @@ class CreateOptimizeWindow():
         # What this run searches with, for the check of its result when it is returned.
         record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
                                 checks=self._get_constraint_tuple(), fat_press=self._get_fatigue_pressure_tuple(),
-                                ml_algo=self._get_ml_algo_for_optimization())
+                                ml_algo=self._get_ml_algo_for_optimization(),
+                                choice=None if getattr(self, 'app', None) is None
+                                else solver_feedback.main_window_choice(self.app))
         results = solver_feedback.solve_unless_closed(
             self, op.run_optmizataion,
             self._initial_calc_obj, self.get_lower_bounds(),
@@ -2275,6 +2277,12 @@ class CreateOptimizeWindow():
             return
 
         if not self._accepted_with_the_lines_loads():
+            return
+
+        record = self._opt_results[0].run_record
+        line = self._made_for[0]
+        if not solver_feedback.accepts_present_choice(self.app, {line: self._opt_results[0]},
+                                                      {line: record['choice']}, self._frame):
             return
 
         try:
