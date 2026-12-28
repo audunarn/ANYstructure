@@ -166,6 +166,20 @@ def test_harmonising_unstiffened_plates_with_ml_numeric():
     assert window.opt_harmonizer_historic() is True
 
 
+def test_unstiffened_results_can_be_drawn():
+    drawn = []
+
+    class Canvas:
+        def __getattr__(self, name):
+            return lambda *args, **kwargs: drawn.append(kwargs.get('text'))
+
+    window = multiple.CreateOptimizeMultipleWindow.__new__(multiple.CreateOptimizeMultipleWindow)
+    window._canvas_opt, window._prop_canvas_dim, window._draw_scale, window._opt_results = Canvas(), (500, 450), 500, {}
+    plate = _structure(stiffened=False)
+    window.draw_properties(init_obj=plate, opt_obj=plate)
+    assert any(text and text.startswith('Optimized - Pl.:') for text in drawn)
+
+
 # -- 3. algorithms that cannot do what is asked ----------------------------------------------------------------------
 @pytest.mark.parametrize('algorithm', ['random', 'random_no_delta', 'anydetail'])
 @pytest.mark.parametrize('chk, method', [(SEMI, 'SemiAnalytical'), (NUMERIC, 'ML-Numeric'),

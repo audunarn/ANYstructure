@@ -7,6 +7,7 @@ from tkinter.filedialog import askopenfilenames
 from multiprocessing import Pool, cpu_count, current_process
 import copy
 import os
+import types
 import numpy as np
 
 try:
@@ -31,6 +32,17 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as opt
+
+
+def _drawable(structure):
+    """An unstiffened plate, for the drawing: a stiffener without dimensions."""
+    if structure is None or structure.Stiffener is not None:
+        return structure
+    plate = structure.Plate
+    stiffener = types.SimpleNamespace(
+        get_web_h=lambda: 0.0, get_web_thk=lambda: 0.0, get_fl_w=lambda: 0.0, get_fl_thk=lambda: 0.0,
+        get_pl_thk=plate.get_pl_thk, get_stiffener_type=lambda: 'T', span=plate.span, girder_lg=plate.girder_lg)
+    return types.SimpleNamespace(Plate=plate, Stiffener=stiffener)
 
 
 def helper_harmonizer_multi(iterator):
@@ -1632,6 +1644,7 @@ class CreateOptimizeMultipleWindow():
         Drawing properties in the canvas.
         :return:
         '''
+        init_obj, opt_obj = _drawable(init_obj), _drawable(opt_obj)
         ctr_x = self._prop_canvas_dim[0] / 2
         ctr_y = self._prop_canvas_dim[1] / 2 + 200
         opt_color, opt_stippe = 'red', 'gray12'
