@@ -323,3 +323,69 @@ def test_closing_a_window_leaves_no_callback_queued(application, kind, monkeypat
 
 
 # -- 6. the study test notices a wrong cost: see test_review_of2_20261228 ----------------------------------------------
+
+
+# -- 7. forces and stresses of a cone ----------------------------------------------------------------------------------
+def _converter_case(conical, stresses):
+    from anystruct import helper
+    from anybuckling.api import CylStru
+    from anystruct import calc_structure
+
+    common = dict(geometry=1, shell_t=20.0, shell_radius=5000.0, shell_spacing=3000.0, hw=0, tw=0, b=0, tf=0,
+                  CylinderAndCurvedPlate=calc_structure.CylinderAndCurvedPlate, conical=conical, psd=0,
+                  cone_r1=5000.0 if conical else 0, cone_r2=6000.0 if conical else 0, cone_alpha=0,
+                  shell_lenght_l=3000.0 if conical else 0)
+    return helper.helper_cylinder_stress_to_force_to_stress(stresses=stresses, **common)
+
+
+def test_cone_bending_and_torsion_have_the_right_unit():
+    # r 5000 mm, t 20 mm, 10 MPa: M = 10 pi r^2 t = 15 708 kNm, T = 2 M
+    forces = _converter_case(True, (0, 10, 10, 0, 0))
+    moment = 10 * math.pi * 5000 ** 2 * 20 / 1e6
+    assert moment == pytest.approx(15708, rel=1e-4)
+    assert forces[1] == pytest.approx(moment, rel=1e-12) and forces[3] == pytest.approx(2 * moment, rel=1e-12)
+    from anystruct import helper, calc_structure
+    stresses = helper.helper_cylinder_stress_to_force_to_stress(
+        forces=(0, moment, 0, 2 * moment, 0, 0), geometry=1, shell_t=20.0, shell_radius=5000.0, shell_spacing=3000.0,
+        CylinderAndCurvedPlate=calc_structure.CylinderAndCurvedPlate, conical=True, cone_r1=5000.0, cone_r2=6000.0,
+        shell_lenght_l=3000.0)
+    assert stresses[1] == pytest.approx(10, rel=1e-12) and stresses[2] == pytest.approx(10, rel=1e-12)
+
+
+def test_the_converter_agrees_with_anybuckling_bit_by_bit():
+    upstream = pytest.importorskip('anybuckling.conversions').helper_cylinder_stress_to_force_to_stress
+    if 'length_unit' not in upstream.__code__.co_varnames:
+        pytest.skip('this ANYbuckling has the unit fault of cones')
+    from anystruct import helper, calc_structure
+
+    draw = np.random.default_rng(20261228)
+    for case in range(1000):
+        conical = bool(case % 2)
+        scale = 0.001 if case % 8 in (1, 2) else 1.0  # some in metres
+        r1, r2 = sorted(draw.uniform(500, 20000, 2) * scale)
+        arguments = dict(
+            geometry=int(draw.integers(1, 9)), shell_t=draw.uniform(5, 60) * scale,
+            shell_radius=r1 if case % 6 != 5 or not conical else 0, shell_spacing=draw.uniform(300, 5000) * scale,
+            hw=draw.uniform(100, 500) * scale, tw=draw.uniform(8, 20) * scale, b=draw.uniform(0, 200) * scale,
+            tf=draw.uniform(0, 30) * scale, CylinderAndCurvedPlate=calc_structure.CylinderAndCurvedPlate,
+            conical=conical, psd=draw.uniform(-1, 1), cone_r1=r1 if conical else 0, cone_r2=r2 if conical else 0,
+            cone_alpha=draw.uniform(0, 45) if conical else 0, shell_lenght_l=draw.uniform(1000, 9000) * scale)
+        values = list(draw.uniform(-200, 200, 6))
+        for given in (dict(forces=values[:6 if conical else 4]), dict(stresses=values[:5])):
+            assert helper.helper_cylinder_stress_to_force_to_stress(**given, **arguments) == \
+                upstream(**given, **arguments), (case, given, arguments)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('saved_as', ['force input', 'stress input'])
+def test_selecting_a_cone_shows_the_forces_it_holds(application, saved_as):
+    tk, app = application
+    r4._cylinder_line(app, of2.CONES[0])
+    cone = app._line_to_struc['line3'][5]
+    moment = cone.get_main_properties()['cone M1sd'][0]
+    if saved_as == 'force input':  # as the faulty conversion saved it: stresses 1000 times too small
+        cone.smsd, cone.tTsd = cone.smsd / 1000, cone.tTsd / 1000
+    app._new_shell_Msd.set(1)
+    app.set_selected_variables('line3')
+    app._sync_selected_cylinder_force_stress_entries()
+    assert app._new_shell_Msd.get() == pytest.approx(moment, rel=1e-9)

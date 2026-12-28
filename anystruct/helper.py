@@ -514,13 +514,20 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
                                            s=shell_spacing,
                                            t=shell_t)
 
+    # Geometry in metres gives stresses in Pa, in millimetres MPa; told apart by the radius, as ANYbuckling does.
+    # Moments are in kNm (1000 to Nm, 1e6 to Nmm); psd is in N/mm2 in both.
+    reference_radius = shell_radius if shell_radius not in [None, 0] else max(abs(cone_r1), abs(cone_r2))
+    metres = abs(reference_radius) < 100
+    moment_factor = 1000 if metres else 1e6
+    pressure_factor = 1e6 if metres else 1
+
     if forces is not None and stresses is None:
         if not conical:
             Nsd, Msd, Tsd, Qsd = forces
             sasd = (Nsd / 2) / (math.pi * shell_radius * eq_thk) * 1000
             smsd = (Msd/ Itot) * \
-                   (shell_radius + shell_t / 2) * 1000000
-            tTsd = (Tsd* 10 ** 6) / (2 * math.pi * shell_t * math.pow(shell_radius, 2))
+                   (shell_radius + shell_t / 2) * moment_factor
+            tTsd = (Tsd * moment_factor) / (2 * math.pi * shell_t * math.pow(shell_radius, 2))
             tQsd = Qsd / (math.pi * shell_radius * shell_t) * 1000
             shsd = 0
             return sasd, smsd, tTsd, tQsd, shsd
@@ -529,12 +536,11 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
             r = shell_radius if shell_radius not in [None, 0] else (cone_r1 + cone_r2) / 2
             cos_alpha = math.cos(math.radians(cone_alpha))
             te = shell_t * cos_alpha
-            pressure_factor = 1e6 if max(abs(shell_t), abs(r), abs(shell_lenght_l)) < 100 else 1
             pressure = psd * pressure_factor
             sasd = pressure * r / (2 * te) + Nsd / (2 * math.pi * r * te) * 1000
-            smsd = math.sqrt(math.pow(M1sd, 2) + math.pow(M2sd, 2)) * 1000 / (math.pi * math.pow(r, 2) * te)
+            smsd = math.sqrt(math.pow(M1sd, 2) + math.pow(M2sd, 2)) * moment_factor / (math.pi * math.pow(r, 2) * te)
             shsd = pressure * r / te
-            tTsd = Tsd * 1000 / (2 * math.pi * math.pow(r, 2) * te)
+            tTsd = Tsd * moment_factor / (2 * math.pi * math.pow(r, 2) * te)
             tQsd = math.sqrt(math.pow(Q1sd, 2) + math.pow(Q2sd, 2)) * 1000 / (math.pi * r * te)
             return sasd, smsd, tTsd, tQsd, shsd
 
@@ -542,20 +548,19 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
         if not conical:
             sasd, smsd, tTsd, tQsd, shsd = stresses
             Nsd = (sasd * 2 * math.pi * shell_radius * eq_thk) / 1000
-            Msd = (smsd * Itot) / ((shell_radius + shell_t / 2) * 1000000)
-            Tsd = tTsd * 2 * math.pi * shell_t * math.pow(shell_radius, 2) / 1000000
+            Msd = (smsd * Itot) / ((shell_radius + shell_t / 2) * moment_factor)
+            Tsd = tTsd * 2 * math.pi * shell_t * math.pow(shell_radius, 2) / moment_factor
             Qsd = tQsd * math.pi * shell_radius * shell_t / 1000
         else:
             r = shell_radius if shell_radius not in [None, 0] else (cone_r1 + cone_r2) / 2
             cos_alpha = math.cos(math.radians(cone_alpha))
             te = shell_t * cos_alpha
-            pressure_factor = 1e6 if max(abs(shell_t), abs(r), abs(shell_lenght_l)) < 100 else 1
             pressure = psd * pressure_factor
             sasd, smsd, tTsd, tQsd, shsd = stresses
             Nsd = (sasd - pressure * r / (2 * te)) * (2 * math.pi * r * te) / 1000
-            M1sd = smsd * math.pi * math.pow(r, 2) * te / 1000
+            M1sd = smsd * math.pi * math.pow(r, 2) * te / moment_factor
             M2sd = 0
-            Tsd = tTsd * 2 * math.pi * math.pow(r, 2) * te / 1000
+            Tsd = tTsd * 2 * math.pi * math.pow(r, 2) * te / moment_factor
             Q1sd = tQsd * math.pi * r * te / 1000
             Q2sd = 0
             return Nsd, M1sd, M2sd, Tsd, Q1sd, Q2sd, shsd

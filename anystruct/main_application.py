@@ -13398,11 +13398,18 @@ class Application():
         should represent that selected object.  This avoids stale force values
         from a previously selected cylinder being used/displayed when the GUI is
         currently in "Force input" mode.
+
+        A cone that holds its forces keeps them: the check uses those, and they are
+        shown as stored. Projects saved with the old unit fault hold bending and
+        torsion stresses 1000 times too small beside correct forces (force input);
+        forces made from those would be wrong.
         """
         if self._active_line not in self._line_to_struc:
             return
         struc_obj = self._line_to_struc[self._active_line][5]
         if struc_obj is None:
+            return
+        if struc_obj.geometry == 9 and struc_obj.get_main_properties().get('cone M1sd', [None])[0] is not None:
             return
 
         try:
