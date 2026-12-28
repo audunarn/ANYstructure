@@ -301,7 +301,7 @@ def test_ci_binds_exact_release_graph_revisions_and_fails_closed_for_solver():
         "2ccef378c3efb4ba3a9957b9ab896ac8fc454b9d",
         "409754bd1289d635a7717179b0addd6797f9f25b",
         "f54e3cde5abf70cb8c989eb106119eedd3e33025",
-        "a47847adccd5232e8b15a8f875f7b3ea26100a29",
+        "9014a90248524fc21a19972f43b1061153030f41",
         "2caa92325885938c594f27145ed16069d807e364",
     }
     for revision in expected_refs:
