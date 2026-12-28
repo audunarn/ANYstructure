@@ -2329,8 +2329,10 @@ class CreateOptimizeWindow():
                  'Buckling ML-Numeric': 10}.get(reason)
         factors = ''
         if index is not None:
-            factors = (f': usage factor {with_line[3][index]:.3f} '
-                       f'({check(*run)[3][index]:.3f} with the pressure optimised for)')
+            optimised = check(*run)
+            factors = (f': usage factor {solver_feedback.usage_text(with_line[3][index], False)} '
+                       f'({solver_feedback.usage_text(optimised[3][index], optimised[0])} with the pressure '
+                       f'optimised for)')
         optimised_for = f'{run[0] * 1000:g} kPa'
         line_has = f'{own[0] * 1000:g} kPa'
         if not math.isclose(run[1], own[1], rel_tol=1e-9, abs_tol=1e-12):

@@ -265,6 +265,13 @@ def return_changes(accepted, line, pressure=None, line_pressure=None):
     return lines
 
 
+def usage_text(value, passes):
+    """A usage factor of the constraint checks. A check that gives none has None, also when it passes."""
+    if value is None:
+        return 'it passes' if passes else 'not available'
+    return f'{value:.3f}'
+
+
 def _plain(value):
     if isinstance(value, dict):
         return {str(key): _plain(value[key]) for key in sorted(value, key=str)}

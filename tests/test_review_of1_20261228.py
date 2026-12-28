@@ -119,3 +119,26 @@ def test_the_multiple_return_installs_only_in_unchanged_lines(application, what)
     assert r4._model(app) == before and window._frame.winfo_exists()
     assert any('Nothing is installed' in message and 'line3' in message for message in app.messages)
 
+# -- 3. a check that passes gives no factor --------------------------------------------------------------------------
+@pytest.mark.gui
+def test_return_with_a_slamming_load_asks_when_the_line_fails(application, monkeypatch):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    window._slamming_pressure = 5e6  # the load of the line, as read when the window opens
+    window._new_slamming_pressure.set(3e5)  # edited: the candidate passes it, and fails the load of the line
+    window._new_check_slamming.set(True)
+    window._new_design_pressure.set(0.1)
+    window.run_optimizaion()
+    assert window._opt_results[0] is not None
+    questions = old._answers(monkeypatch, tk, False)
+    window.save_and_close()
+    assert len(questions) == 1 and 'None' not in questions[0]
+
+
+@pytest.mark.parametrize('passes, value, text', [(True, None, 'passes'), (False, None, 'not available'),
+                                                 (True, 0.5, '0.500'), (False, float('inf'), 'inf')])
+def test_a_usage_factor_that_is_not_there_is_said(passes, value, text):
+    from anystruct import solver_feedback
+    assert text in solver_feedback.usage_text(value, passes)
+
