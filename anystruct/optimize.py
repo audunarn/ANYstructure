@@ -1923,6 +1923,20 @@ def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
     return _with_design_yield_usage(rows, predict(rows, default_acceptance), predict)
 
 
+def _solve_semi_analytical_candidates(to_run, default_acceptance, processes):
+    """
+    _predict_semi_analytical_uf_batch, shared between the chosen number of processes. The solves take nearly all of
+    the time of a SemiAnalytical optimisation and do not depend on each other.
+    """
+    if not processes or processes <= 1 or len(to_run) < 2 * processes:
+        return _predict_semi_analytical_uf_batch(to_run, default_acceptance)
+    # Small parts, because the time of one solve varies by a factor of ten and more.
+    size = max(1, len(to_run) // (8 * processes))
+    parts = [(to_run[start:start + size], default_acceptance) for start in range(0, len(to_run), size)]
+    with Pool(processes) as my_process:
+        return np.concatenate(my_process.starmap(_predict_semi_analytical_uf_batch, parts, chunksize=1))
+
+
 def _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
     """
     Return [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit] of one solve with the given yield stress.
@@ -3252,7 +3266,7 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
             to_run.append((calc_object, x, lat_press * 1000))  # kPa
 
         if len(to_run) > 0:
-            sort_again[:, 0:4] = _predict_semi_analytical_uf_batch(to_run, puls_acceptance)
+            sort_again[:, 0:4] = _solve_semi_analytical_candidates(to_run, puls_acceptance, processes)
 
         PULSrun = None
 

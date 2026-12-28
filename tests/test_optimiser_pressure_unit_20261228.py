@@ -149,3 +149,28 @@ def test_the_chosen_panel_passes_the_main_window_check():
     selected = op._puls_selected_method(chosen.Plate.get_puls_method())
     assert not refusal
     assert (buckling if selected == 'buckling' else ultimate) <= 1.0
+
+
+def test_the_solves_use_the_chosen_number_of_processes(monkeypatch):
+    """Same candidates, verdicts and optimum; with two processes no solve is left to the calling process."""
+    structure = _structure()
+    lower, upper = _bounds(structure)
+
+    def run(processes):
+        return op.run_optmizataion(structure, lower, upper, PRESSURE_MPA, DELTAS, algorithm='anysmart',
+                                   const_chk=SEMI, processes=processes, use_weight_filter=False,
+                                   material_factor=1.15)
+
+    def table(result):
+        return [(ok, reason, [float(v) for v in x[:6]], [float(u) for u in checks])
+                for ok, reason, x, checks in (item[:4] for item in result[-1])]
+
+    serial = run(1)
+    calls = []
+    real = solver_module._solve_panel
+    monkeypatch.setattr(solver_module, '_solve_panel', lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs))
+    parallel = run(2)
+    assert not calls
+    assert table(parallel) == table(serial)
+    assert parallel[0].Plate.get_tuple() == serial[0].Plate.get_tuple()
+    assert parallel[0].Stiffener.get_tuple() == serial[0].Stiffener.get_tuple()
