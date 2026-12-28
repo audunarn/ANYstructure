@@ -5047,7 +5047,7 @@ class Application():
                 color_thk = 'green' if obj_scnt_calc_pl.is_acceptable_pl_thk(design_pressure) else 'red'
                 rec_for_color[current_line]['plate thickness'] = (min_thk / 1000) / obj_scnt_calc_pl.get_pl_thk()
                 all_obj.lat_press = design_pressure / 1000
-                buckling = all_obj.plate_buckling()
+                buckling = solver_feedback.checked_prescriptive(all_obj.plate_buckling())
 
                 all_buckling_uf_list = [uf for _, uf in solver_feedback.prescriptive_usage_factors(buckling)]
                 color_buckling = 'green' if all([uf <= 1 for uf in all_buckling_uf_list]) \

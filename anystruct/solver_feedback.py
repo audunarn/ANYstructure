@@ -2,7 +2,9 @@
 
 Nothing here changes a usage factor or a pass/fail decision.
 """
+import functools
 import gc
+import math
 import threading
 
 import anybuckling.helpers as _helpers
@@ -45,11 +47,14 @@ _PRESCRIPTIVE_USAGE = {
     'Stiffener': ('Overpressure plate side', 'Overpressure stiffener side', 'Resistance between stiffeners',
                   'Shear capacity'),
     'Girder': ('Overpressure plate side', 'Overpressure girder side', 'Shear capacity'),
-    'Local buckling': ('Sniped end plate yield',),
 }
+# The plate yield check at a sniped stiffener end (ANYbuckling 'Sniped end plate yield'). True: it counts as a usage
+# factor in the report, window, FE and optimiser. False: it is only shown in the result view.
+SNIPED_END_YIELD_GOVERNS = True
+_SNIPED = ('Local buckling', 'Sniped end plate yield')
 # Dimensions in mm and texts, not usage factors.
 _NOT_USAGE = {('Local buckling', 'Stiffener'), ('Local buckling', 'Girder'),
-              ('Local buckling', 'Torsional buckling beta')}
+              ('Local buckling', 'Torsional buckling beta'), _SNIPED}
 
 
 def _holds_a_number(value):
@@ -60,8 +65,40 @@ def _holds_a_number(value):
     return not isinstance(value, (str, bool, type(None)))
 
 
+def _usage(value):
+    """A usage factor as compared with 1: anything that is not a number above -infinity fails."""
+    if isinstance(value, (str, bool, type(None))):
+        return math.inf
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return math.inf
+    return value if number > -math.inf else math.inf  # also NaN
+
+
+def checked_prescriptive(buckling):
+    """
+    A prescriptive result in which every usage factor that is expected but missing, None, NaN or -infinity is
+    +infinity: it fails, is shown as such and hides no other value. Every consumer reads the factors through this.
+    """
+    checked = dict(buckling)
+    for group, names in _PRESCRIPTIVE_USAGE.items():
+        entries = checked.get(group)
+        entries = dict(entries) if isinstance(entries, dict) else {}
+        checked[group] = {**entries, **{name: _usage(entries.get(name)) for name in names}}
+    local = checked.get(_SNIPED[0])
+    if isinstance(local, dict) and _SNIPED[1] in local:  # only there with a sniped end
+        checked[_SNIPED[0]] = {**local, _SNIPED[1]: _usage(local[_SNIPED[1]])}
+    return checked
+
+
 def prescriptive_usage_factors(buckling):
-    """[((group, name), usage factor)] of a prescriptive result. An unknown numeric entry raises ValueError."""
+    """[((group, name), usage factor)] of a prescriptive result. An unknown numeric entry raises ValueError.
+
+    Without any of the groups of usage factors there is no result and the list is empty.
+    """
+    if any(group in buckling for group in _PRESCRIPTIVE_USAGE):
+        buckling = checked_prescriptive(buckling)
     factors = []
     for group, entries in buckling.items():
         if not isinstance(entries, dict):
@@ -69,8 +106,9 @@ def prescriptive_usage_factors(buckling):
                 continue
             entries = {'': entries}
         for name, value in entries.items():
-            if name in _PRESCRIPTIVE_USAGE.get(group, ()):
-                factors.append(((group, name), value))
+            governing_sniped = SNIPED_END_YIELD_GOVERNS and (group, name) == _SNIPED
+            if name in _PRESCRIPTIVE_USAGE.get(group, ()) or governing_sniped:
+                factors.append(((group, name), _usage(value)))
             elif (group, name) not in _NOT_USAGE and _holds_a_number(value):
                 raise ValueError(f"Unknown entry '{group}' / '{name}' in the buckling result: not known whether it "
                                  "is a usage factor.")
@@ -247,3 +285,21 @@ def show_optimised_confidence(window, solver, panels, **place):
 
     show('Checking the confidence of the chosen panel(s) ...')
     return run_in_background(window._frame, lambda: optimised_panels_text(solver, panels), show)
+
+
+def errors_shown(title):
+    """
+    For the buttons of the optimiser windows: an error, also one raised in a worker process, is shown to the user.
+    Tk would only print it, which is not visible without a console.
+    """
+    def decorate(method):
+        @functools.wraps(method)
+        def run(*args, **kwargs):
+            try:
+                return method(*args, **kwargs)
+            except Exception as err:
+                from tkinter import messagebox
+                messagebox.showerror(title=title, message=f'{type(err).__name__}: {err}')
+                raise
+        return run
+    return decorate
