@@ -2323,7 +2323,7 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
             return False, 'Minimum plate thickness', x, all_checks
 
     # Shear area: the check of the main window ("Shear area" under special provisions), of the stiffener only.
-    if chk[2] and calc_object[0].Stiffener is not None:
+    if chk[2] and lat_press is not None and calc_object[0].Stiffener is not None:  # no pressure, nothing to check
         stiffener = calc_object[0].Stiffener
         shear_area = stiffener.get_shear_area()
         min_shear = stiffener.get_minimum_shear_area(lat_press * 1000)  # the optimiser holds MPa, this takes kPa

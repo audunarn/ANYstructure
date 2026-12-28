@@ -382,6 +382,9 @@ def application(monkeypatch):
     from anystruct import main_application
 
     monkeypatch.setattr(main_application.Application, '_prompt_startup_calculation_mode', lambda self: None)
+    # The redraw that a window resize starts 150 ms later restores the selected line's entries, among them the
+    # material factor set below. It comes when the desktop sends a resize, so it must not reach these tests.
+    monkeypatch.setattr(main_application.Application, '_finish_resize', lambda self: None)
     for name in ('showinfo', 'showerror', 'showwarning'):
         monkeypatch.setattr(tk.messagebox, name, lambda *args, **kwargs: None)
     root = tk.Tk()

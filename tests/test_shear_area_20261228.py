@@ -90,6 +90,16 @@ def test_the_weight_and_cost_filters_use_the_shear_check():
         assert result[0] is None
 
 
+def test_an_omitted_pressure_is_no_pressure():
+    """Without the weight filter; with it an omitted pressure already failed in the section modulus check before."""
+    structure = r3._structure()
+    x = _thin(structure, 0.4)
+    result = op.run_optmizataion(structure, x, x, None, r3.DELTAS, algorithm='anysmart', const_chk=SHEAR,
+                                 processes=1, use_weight_filter=False)
+    assert result[0] is not None and set(r3._ok_reasons(result)) == {'Check OK'}
+    assert op.any_constraints_all(x, structure, None, float('inf'), chk=SHEAR)[0] is True
+
+
 def test_harmonising_rejects_on_shear_area():
     from tests.test_review_r2_20261228 import _multiple_window
 
