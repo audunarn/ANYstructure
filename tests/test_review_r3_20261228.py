@@ -135,11 +135,16 @@ def test_the_prescriptive_girder_panel_is_check_ok():
     assert not solver_feedback.not_checked_lines([('', result[0])])
 
 
-@pytest.mark.parametrize('index, word', [(2, 'Shear area'), (4, 'Fatigue')])
-def test_a_chosen_check_that_is_not_run_is_said(index, word):
+@pytest.mark.parametrize('index, word, stiffened', [(2, 'Shear area', False), (4, 'Fatigue', True)])
+def test_a_chosen_check_that_is_not_run_is_said(index, word, stiffened):
     checks = list(NO_BUCKLING)
     checks[index] = True
-    result = _optimise(_structure(), tuple(checks))
+    structure = _structure()
+    if not stiffened:  # shear area is that of the stiffener
+        checks[0] = False  # section modulus is not run without one either; it has its own note
+        structure = calc.AllStructure(Plate=structure.Plate, Stiffener=None, Girder=None,
+                                      main_dict=ex.prescriptive_main_dict)
+    result = _optimise(structure, tuple(checks))
     assert all(f'NOT checked: {word}' in reason for reason in _ok_reasons(result))
     assert word + ' NOT checked' in ' '.join(solver_feedback.not_checked_lines([('', result[0])]))
 
@@ -499,6 +504,6 @@ def test_the_span_optimiser_window_does_not_change_the_model(application, monkey
     monkeypatch.setattr(optimize_geometry.filedialog, 'asksaveasfile', lambda **kwargs: open(saved, 'w'))
     window.run_optimizaion(save_results=True)
     assert _model(app) == before
-    assert 'Shear area NOT checked' in saved.read_text()
-    assert 'Shear area NOT checked' in window._confidence_label.cget('text')
+    assert 'Shear area NOT checked' not in saved.read_text()  # the check runs now
+    assert 'Shear area NOT checked' not in window._confidence_label.cget('text')
     window._frame.destroy()

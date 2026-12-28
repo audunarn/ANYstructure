@@ -91,8 +91,8 @@ def unchecked_checks(structure, const_chk, fat_dict=None, fat_press=None, slammi
         notes.append(('Section modulus', 'Section modulus NOT checked: the panel has no stiffener.'))
     if chosen[6] and not stiffened:
         notes.append(('Local buckling', 'Local buckling NOT checked: the panel has no stiffener.'))
-    if chosen[2]:
-        notes.append(('Shear area', 'Shear area NOT checked: the optimiser has no minimum shear area check.'))
+    if chosen[2] and not stiffened:
+        notes.append(('Shear area', 'Shear area NOT checked: the panel has no stiffener.'))
     if chosen[4] and (fat_dict is None or fat_press is None):
         notes.append(('Fatigue', 'Fatigue NOT checked: this panel has no fatigue data.'))
     if chosen[5] and not (slamming_press and stiffened):
@@ -2322,9 +2322,16 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
                 print('Minimum plate thickeness', calc_object[0].get_one_line_string(), False)
             return False, 'Minimum plate thickness', x, all_checks
 
-    # Shear area
-    if chk[2]:
-        pass
+    # Shear area: the check of the main window ("Shear area" under special provisions), of the stiffener only.
+    if chk[2] and calc_object[0].Stiffener is not None:
+        stiffener = calc_object[0].Stiffener
+        shear_area = stiffener.get_shear_area()
+        min_shear = stiffener.get_minimum_shear_area(lat_press * 1000)  # the optimiser holds MPa, this takes kPa
+        all_checks[5] = min_shear / shear_area
+        if not stiffener.is_acceptable_shear_area(shear_area, lat_press * 1000):
+            if print_result:
+                print('Minimum shear area', calc_object[0].get_one_line_string(), False)
+            return False, 'Minimum shear area', x, all_checks
 
     # Fatigue
     if chk[4] and fat_dict is not None and fat_press is not None:
