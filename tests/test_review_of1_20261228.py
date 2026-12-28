@@ -215,3 +215,22 @@ def test_the_run_button_is_restored_after_an_error(application, kind, study, mon
             window.run_optimizaion()
     assert _look(window.run_button) == before
     assert any('stopped' in message for message in app.messages)
+
+
+# -- the same kinds: state left after an error -------------------------------------------------------------------------
+@pytest.mark.gui
+@pytest.mark.parametrize('kind', ['single', 'cylinder'])
+def test_a_study_that_fails_leaves_no_drawn_result_and_no_finished_text(application, kind, monkeypatch):
+    tk, app = application
+    window = _open(tk, app, kind)
+    window.run_optimizaion()
+    assert window._opt_runned
+    window._new_weld_study_delta.set(1.0)
+    old._answers(monkeypatch, tk, True)
+    monkeypatch.setattr(op, 'run_optmizataion', _fails)
+    with pytest.raises(RuntimeError):
+        window.run_weight_weld_study()
+    assert not window._opt_results and not window._opt_runned
+    window.draw_properties()
+    assert 'finished' not in window._opt_actual_running_time.cget('text')
+    assert 'failed' in window._opt_actual_running_time.cget('text')

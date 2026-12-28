@@ -418,6 +418,7 @@ def one_search(method):
             failed = True
             if hasattr(window, '_opt_results'):
                 window._opt_results = type(window._opt_results)()
+                window._opt_runned = False  # nothing to draw
             if hasattr(window, '_geo_results'):
                 window._geo_results = None
             raise
@@ -428,6 +429,8 @@ def one_search(method):
                     frame.update()  # clicks made during the search meet buttons that are still disabled
                 for button, state in zip(buttons, states):
                     button.config(state=state)
+                if failed and hasattr(window, '_opt_actual_running_time'):
+                    window._opt_actual_running_time.config(text='The run failed.')
                 if look:
                     run_button.config(**(look if failed else {name: look[name] for name in ('text', 'relief')}))
             except tk.TclError:

@@ -1894,11 +1894,11 @@ class CreateOptimizeWindow():
             self._last_weight_weld_study_rows = list(rows)
             self._last_study_type = 'weight_weld'
             self._show_weight_weld_study_results(rows)
+            self._opt_actual_running_time.config(text='Weight/weld study finished')
         finally:
             self._new_weld_bias.set(original_bias)
             self.weight_weld_study_button.config(state=tk.NORMAL)
             self.run_button.config(state=tk.NORMAL)
-            self._opt_actual_running_time.config(text='Weight/weld study finished')
             self._opt_actual_running_time.update()
 
     def show_previous_weight_weld_study(self):
