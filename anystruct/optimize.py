@@ -3199,7 +3199,7 @@ def _heavy_frame_pitch(x):
 
 def _with_frame_pitch(candidates, cylinder):
     '''The ring frame candidates with the pitch of the cylinder's heavy frames (the bounds hold none).'''
-    pitch = cylinder.length_between_girders or 0
+    pitch = getattr(cylinder, 'length_between_girders', None) or 0
     return [(pitch,) + tuple(item[1:]) if any(item[2:6]) else item for item in candidates]
 
 
