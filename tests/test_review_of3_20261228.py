@@ -218,4 +218,25 @@ def test_the_search_weighs_the_heavy_frames_with_their_pitch(application, algori
     assert pitches and set(pitches) == {2.5}
 
 
+# -- 3. floating point noise is no change -----------------------------------------------------------------------------
+@pytest.mark.gui
+def test_return_is_not_refused_by_floating_point_noise(application, monkeypatch):
+    tk, app = application
+    stress = of2._structure(app).Plate
+    stress._sigma_x1 = 101.7
+    window = of2._searched(tk, app)
+    stress._sigma_x1 = float(np.nextafter(101.7, 200))
+    assert of2._returns(tk, app, window, monkeypatch)
+
+
+@pytest.mark.parametrize('first, second, same', [
+    (101.7, 101.7 * (1 + 5e-10), True), (101.7, 101.7 * (1 + 5e-9), False), (0.0, 5e-10, True), (0.0, 5e-9, False),
+    (float('nan'), float('nan'), True), (float('inf'), float('inf'), True), (float('inf'), 1e308, False),
+    ([1.0, 'a'], [1.0, 'b'], False), ([('a', 1.0)], [('a', 1.0), ('b', 1.0)], False), (True, 1.0, False),
+    (None, 0.0, False)])
+def test_what_counts_as_unchanged(first, second, same):
+    assert solver_feedback.same_state(first, second) is same
+    assert solver_feedback.same_state(second, first) is same
+
+
 # -- 6. the study test notices a wrong cost: see test_review_of2_20261228 ----------------------------------------------

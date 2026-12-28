@@ -300,6 +300,21 @@ def _plain(value, seen=()):
             if name not in _SET_BY_THE_CHECK]
 
 
+def same_state(first, second):
+    """Two states of line_state: numbers within 1e-9 relative (absolute if one is zero), everything else exactly."""
+    if type(first) is not type(second):
+        return False
+    if isinstance(first, (list, tuple)):
+        return len(first) == len(second) and all(same_state(a, b) for a, b in zip(first, second))
+    if isinstance(first, float):
+        if math.isnan(first) or math.isnan(second):
+            return math.isnan(first) and math.isnan(second)
+        if first == 0 or second == 0:
+            return abs(first - second) <= 1e-9
+        return math.isclose(first, second, rel_tol=1e-9)
+    return first == second
+
+
 def line_state(app, line):
     """
     Everything the check of a line depends on, as the main window reads it: what is stored with the line (structure,
@@ -322,13 +337,13 @@ def line_state(app, line):
                 project_services.LinePressureService.calculate_combinations(given, get_load_info=True)]
 
     fatigue = line_structure.fatigue(bundle)
-    return repr(_plain([
+    return _plain([
         bundle,
         {key: value for key, value in app._new_load_comb_dict.items() if key[1] == line},
         read(app.get_highest_pressure, line),
         read(pressure_input),
         None if fatigue is None else read(lambda: app.get_fatigue_pressures(line, fatigue.get_accelerations())),
-    ]))
+    ])
 
 
 def may_install(app, made_for, active_line=None):
@@ -344,7 +359,7 @@ def may_install(app, made_for, active_line=None):
             reasons.append(f'The result is for {line}, but the active line is {active_line or "none"}.')
         elif line not in app._line_to_struc:
             reasons.append(f'{line} no longer has a structure.')
-        elif state is None or line_state(app, line) != state:
+        elif state is None or not same_state(line_state(app, line), state):
             reasons.append(f'{line} or its loads have changed since the result was made.')
     if reasons:
         messagebox.showinfo(title='Nothing to return', message='Nothing is installed.\n' + '\n'.join(reasons))
