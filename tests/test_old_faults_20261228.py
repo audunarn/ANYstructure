@@ -296,3 +296,18 @@ def test_the_pressure_side_starts_as_the_lines_own_and_has_effect(application):
     line = app._line_to_struc['line3'][0]
     assert line.get_main_properties()['main dict']['pressure side'][0] == 'stiffener side'
     assert r4._main_uf(app, 'line3', r4.PRESCRIPTIVE) == pytest.approx(factors['stiffener side'], rel=1e-9)
+
+
+# -- 7. 'Keep spacing' of the multiple optimiser -----------------------------------------------------------------------
+@pytest.mark.gui
+@pytest.mark.parametrize('keep', [False, True], ids=['off', 'on'])
+def test_keep_spacing_decides_the_spacing_bounds(application, keep):
+    tk, app = application
+    window = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+    window._new_spacing_lower.set(600)
+    window._new_spacing_upper.set(800)
+    window._keep_spacing.set(keep)
+    structure = window._line_structure('line3')
+    own = structure.Plate.get_s()
+    expected = (own, own) if keep else (0.6, 0.8)
+    assert (window.get_lower_bounds(structure)[0], window.get_upper_bounds(structure)[0]) == pytest.approx(expected)

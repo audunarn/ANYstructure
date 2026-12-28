@@ -1620,10 +1620,10 @@ class CreateOptimizeMultipleWindow():
         Return an numpy array of upper bounds.
         :return:
         '''
-        if self._keep_spacing:
+        if self._keep_spacing.get():
             spacing = obj.Plate.get_s()
         else:
-            spacing = self._new_spacing_lower.get() / 1000
+            spacing = self._new_spacing_upper.get() / 1000
         return np.array([spacing, self._new_pl_thk_upper.get() / 1000,
                          self._new_web_h_upper.get() / 1000, self._new_web_thk_upper.get() / 1000,
                          self._new_fl_w_upper.get() / 1000, self._new_fl_thk_upper.get() / 1000,
@@ -1634,7 +1634,7 @@ class CreateOptimizeMultipleWindow():
         Return an numpy array of lower bounds.
         :return:
         '''
-        if self._keep_spacing:
+        if self._keep_spacing.get():
             spacing = obj.Plate.get_s()
         else:
             spacing = self._new_spacing_lower.get() / 1000
