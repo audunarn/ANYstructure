@@ -422,6 +422,41 @@ def show_optimised_confidence(window, solver, panels, not_checked='', **place):
     return run_in_background(window._frame, lambda: optimised_panels_text(solver, panels), show)
 
 
+class WindowClosed(Exception):
+    """The window of a running search has been closed: it stops, and there is nothing to show."""
+
+
+def solve_unless_closed(window, solve, *args, **kwargs):
+    """
+    solve(*args, **kwargs) for a search of an optimiser window. A close that was clicked takes effect before the
+    solve, or straight after it, and ends the search (see one_search): no further solve, nothing drawn or asked.
+    """
+    def stop_if_closed():
+        frame = getattr(window, '_frame', None)
+        if frame is None:
+            return
+        try:
+            frame.update()  # a close clicked meanwhile is handled here; the buttons are disabled
+            open_still = frame.winfo_exists()
+        except tk.TclError:  # the whole application is gone
+            open_still = False
+        if not open_still:
+            raise WindowClosed
+
+    stop_if_closed()
+    result = solve(*args, **kwargs)
+    stop_if_closed()
+    return result
+
+
+def _is_closed(window):
+    frame = getattr(window, '_frame', None)
+    try:
+        return frame is not None and not frame.winfo_exists()
+    except tk.TclError:
+        return True
+
+
 def one_search(method):
     """
     For the searches of the optimiser windows. While one runs, the Run, study and Return buttons are disabled and a
@@ -443,7 +478,9 @@ def one_search(method):
             for button in buttons:
                 button.config(state='disabled')
             return method(window, *args, **kwargs)
-        except BaseException:
+        except BaseException as error:
+            if isinstance(error, WindowClosed) or (isinstance(error, Exception) and _is_closed(window)):
+                return None  # stopped by closing the window; the error is that of its widgets being gone
             failed = True
             if hasattr(window, '_opt_results'):
                 window._opt_results = type(window._opt_results)()

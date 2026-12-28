@@ -1269,7 +1269,9 @@ class CreateOptimizeWindow():
         record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
                                 checks=self._get_constraint_tuple(), fat_press=self._get_fatigue_pressure_tuple(),
                                 ml_algo=self._get_ml_algo_for_optimization())
-        results = op.run_optmizataion(self._initial_calc_obj, self.get_lower_bounds(),
+        results = solver_feedback.solve_unless_closed(
+            self, op.run_optmizataion,
+            self._initial_calc_obj, self.get_lower_bounds(),
                                    self.get_upper_bounds(), self._new_design_pressure.get(),
                                    self.get_deltas(), algorithm=self._new_algorithm.get(),
                                    trials=self._new_algorithm_random_trials.get(),

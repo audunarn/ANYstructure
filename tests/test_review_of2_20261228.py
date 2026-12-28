@@ -226,3 +226,74 @@ def test_the_studies_give_weight_and_cost_for_every_kind_of_cylinder(application
     assert len(rows) == 2 and all(row['status'] == 'OK' and row['weight'] > 0 for row in rows), (rows, app.messages)
     window.run_cost_study({'steel': 1.0, 'weld': 1.0})
     assert len(reports) == 1 and window._opt_results[0] is not None, app.messages
+
+
+# -- 4. closing an optimiser window stops its search before the next solve --------------------------------------------
+def _closed_during_the_first_solve(window, monkeypatch):
+    """Queue the close while the first solve runs, as a click does; the list gets one entry per solve."""
+    solves, original = [], op.run_optmizataion
+
+    def solve(*args, **kwargs):
+        solves.append(window._frame.winfo_exists())
+        if len(solves) == 1:
+            window._frame.after(0, window._frame.destroy)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(op, 'run_optmizataion', solve)
+    return solves
+
+
+def _start(window, what, monkeypatch, tk):
+    monkeypatch.setattr(tk.messagebox, 'askyesno', lambda *args, **kwargs: True)
+    if what == 'run':
+        window.run_optimizaion()
+    elif what == 'cost':
+        window.run_cost_study({'steel': 1.0, 'weld': 1.0})
+    else:
+        window._new_weld_study_delta.set(0.5)
+        window.run_weight_weld_study()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('what', ['run', 'cost', 'weld'])
+@pytest.mark.parametrize('kind', ['single', 'cylinder'])
+def test_closing_the_window_stops_the_search_without_errors(application, kind, what, monkeypatch):
+    tk, app = application
+    window = of1._open(tk, app, kind)
+    solves = _closed_during_the_first_solve(window, monkeypatch)
+    before = r4._model(app)
+    del app.messages[:]
+    _start(window, what, monkeypatch, tk)
+    assert solves == [1]
+    assert not app.messages and r4._model(app) == before
+
+
+@pytest.mark.gui
+def test_closing_the_multiple_window_stops_before_the_next_line(application, monkeypatch):
+    tk, app = application
+    window = r4._multiple(tk, app, ['line4', 'line3'], r4.PRESCRIPTIVE, True, False)
+    solves = _closed_during_the_first_solve(window, monkeypatch)
+    del app.messages[:]
+    window.run_optimizaion()
+    assert solves == [1] and not app.messages
+
+
+@pytest.mark.gui
+def test_closing_the_span_window_stops_before_the_next_spacing(application, monkeypatch, tmp_path):
+    from anystruct import optimize_geometry
+
+    tk, app = application
+    window = optimize_geometry.CreateOptGeoWindow(tk.Toplevel(app._parent), app)
+    window._show_weight_figure = lambda *args: None
+    window._active_points = ['point1', 'point4', 'point8', 'point5']
+    r3._no_buckling(window)
+    r3._set_bounds(window, 24)
+    window._new_opt_span_min.set(3)
+    window._new_opt_span_max.set(4)
+    window._new_harmonize_spacing.set(True)
+    window._new_spacing_upper.set(window._new_spacing_lower.get() + 3 * window._new_delta_spacing.get())
+    monkeypatch.chdir(tmp_path)
+    solves = _closed_during_the_first_solve(window, monkeypatch)
+    del app.messages[:]
+    window.run_optimizaion()
+    assert solves == [1] and not app.messages

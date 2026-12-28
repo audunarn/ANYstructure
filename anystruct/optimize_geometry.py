@@ -994,7 +994,9 @@ class CreateOptGeoWindow():
                     this_max_var = copy.deepcopy(max_var)
                     this_max_var[0] = spacing
 
-                    geo_results = op.run_optmizataion(initial_structure_obj=init_objects, min_var=this_min_var,
+                    geo_results = solver_feedback.solve_unless_closed(
+                        self, op.run_optmizataion,
+                        initial_structure_obj=init_objects, min_var=this_min_var,
                                                       max_var=this_max_var, lateral_pressure=lateral_press,
                                                       deltas=self.get_deltas(), algorithm=self._new_algorithm.get(),
                                                       trials=self._new_algorithm_random_trials.get(),
@@ -1028,7 +1030,9 @@ class CreateOptGeoWindow():
                     geo_results[fraction] = resulting_geo[best_idx][fraction]
 
             else:
-                geo_results = op.run_optmizataion(initial_structure_obj=init_objects, min_var=self.get_lower_bounds(),
+                geo_results = solver_feedback.solve_unless_closed(
+                    self, op.run_optmizataion,
+                    initial_structure_obj=init_objects, min_var=self.get_lower_bounds(),
                                                   max_var=self.get_upper_bounds(), lateral_pressure=lateral_press,
                                                   deltas=self.get_deltas(), algorithm=self._new_algorithm.get(),
                                                   trials=self._new_algorithm_random_trials.get(), side=pressure_side,

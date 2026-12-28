@@ -789,7 +789,9 @@ class CreateOptimizeCylinderWindow():
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
         self._prepare_cylinder_for_optimization()
-        return op.run_optmizataion(initial_structure_obj=self._initial_cylinder_obj,
+        return solver_feedback.solve_unless_closed(
+            self, op.run_optmizataion,
+            initial_structure_obj=self._initial_cylinder_obj,
                                    min_var=self.get_lower_bounds(),
                                    max_var=self.get_upper_bounds(),
                                    lateral_pressure=self._new_design_pressure.get(),

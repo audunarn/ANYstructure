@@ -901,7 +901,9 @@ class CreateOptimizeMultipleWindow():
             else:
                 predefined_stiffener_iter = None
 
-            self._opt_results[line] = list(op.run_optmizataion(init_obj, self.get_lower_bounds(init_obj),
+            self._opt_results[line] = list(solver_feedback.solve_unless_closed(
+                self, op.run_optmizataion,
+                init_obj, self.get_lower_bounds(init_obj),
                                                                self.get_upper_bounds(init_obj),
                                                                lateral_press, self.get_deltas(),
                                                                algorithm=self._new_algorithm.get(),
@@ -1176,7 +1178,7 @@ class CreateOptimizeMultipleWindow():
                 slamming_pressure = input_pressures['slamming pressure']
                 chk_calc_obj = self._opt_results[slave_line][1]
 
-                chk_result = list(op.run_optmizataion(chk_calc_obj,
+                chk_result = list(solver_feedback.solve_unless_closed(self, op.run_optmizataion, chk_calc_obj,
                                                       master_x[0:6] + [chk_calc_obj.Plate.span,
                                                                        chk_calc_obj.Plate.girder_lg],
                                                       master_x[0:6] + [chk_calc_obj.Plate.span,
