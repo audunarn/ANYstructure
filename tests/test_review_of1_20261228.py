@@ -170,3 +170,18 @@ def test_the_span_window_runs_no_queued_second_search(application, monkeypatch, 
     assert states == ['disabled']
     assert str(window.run_button.cget('state')) == 'normal'
 
+# -- 6. the running time estimate of the multiple window --------------------------------------------------------------
+@pytest.mark.gui
+def test_the_estimate_of_the_multiple_window_is_not_zero_with_the_spacing_kept(application):
+    from anystruct import optimize_multiple_window
+
+    tk, app = application
+    app._multiselect_lines = ['line3', 'line4']
+    window = optimize_multiple_window.CreateOptimizeMultipleWindow(tk.Toplevel(app._parent), app)
+    window._active_lines = ['line3', 'line4']
+    assert window._keep_spacing.get()
+    assert 1 <= window.get_running_time() <= 5  # 2 x 4375 candidates take about 2.3 s
+    window._new_algorithm.set('random')
+    window._new_algorithm_random_trials.set(100)
+    assert window.get_running_time() >= 1
+

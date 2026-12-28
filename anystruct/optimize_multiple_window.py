@@ -6,6 +6,7 @@ from tkinter import messagebox
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import Pool, cpu_count, current_process
 import copy
+import math
 import os
 import types
 import numpy as np
@@ -408,7 +409,7 @@ class CreateOptimizeMultipleWindow():
         self._new_weld_bias.trace_add('write', self._update_weld_bias_label)
         self._new_weld_metric.trace_add('write', self._update_weld_bias_label)
 
-        self.running_time_per_item = 1.009943181818182e-5
+        self.running_time_per_item = 2.5e-4  # seconds per candidate, one process (4375 take about 1.1 s)
         self._runnig_time_label.config(text=str(self.get_running_time()))
         tk.Label(self._frame, text='Select algorithm type --->', font='Verdana 8 bold').place(x=start_x + dx * 8,
                                                                                               y=start_y + 1 * dy)
@@ -1250,7 +1251,8 @@ class CreateOptimizeMultipleWindow():
 
         if algorithm in ['random', 'random_no_delta', 'scipy_de']:
             try:
-                return int(self._new_algorithm_random_trials.get() * self.running_time_per_item) * active_line_count
+                return math.ceil(self._new_algorithm_random_trials.get() * self.running_time_per_item
+                                 * active_line_count)
             except Exception:
                 return 0
 
@@ -1297,7 +1299,7 @@ class CreateOptimizeMultipleWindow():
             else:
                 number_of_combinations = n_spacing * n_plate * n_web_h * n_web_thk * n_fl_w * n_fl_thk
 
-            return int(number_of_combinations * self.running_time_per_item) * active_line_count
+            return math.ceil(number_of_combinations * self.running_time_per_item * active_line_count)
         except Exception:
             return 0
 
