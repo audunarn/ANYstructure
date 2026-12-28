@@ -105,6 +105,8 @@ def test_harmonised_candidates_use_the_line_pressure(checks, solver_pressures, m
             return [None for _ in items]
 
     monkeypatch.setattr(multiple, 'Pool', _NoPool)
+    # One candidate is now harmonised without a pool; only the values given to the predictors are looked at here.
+    monkeypatch.setattr(multiple, 'helper_harmonizer_multi', lambda item: None)
     structure = _structure()
     lower, upper = _bounds(structure)
 
@@ -170,7 +172,8 @@ def test_the_chosen_panel_passes_the_main_window_check(monkeypatch):
         pressure = app.get_highest_pressure('line3')['normal'] / 1000
         chosen = op.run_optmizataion(
             line, np.array([0.7, 0.012, 0.25, 0.010, 0.10, 0.012, span, girder_lg]),
-            np.array([0.7, 0.030, 0.45, 0.012, 0.15, 0.020, span, girder_lg]), pressure / 1000, DELTAS,
+            # The flange width up to that of the present section: with 150 mm nothing passes this line.
+            np.array([0.7, 0.030, 0.45, 0.012, 0.20, 0.020, span, girder_lg]), pressure / 1000, DELTAS,
             algorithm='anysmart', const_chk=SEMI, processes=1, use_weight_filter=False,
             material_factor=float(app._new_material_factor.get()))[0]
         assert chosen is not None

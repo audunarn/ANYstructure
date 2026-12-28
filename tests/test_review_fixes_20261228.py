@@ -193,9 +193,7 @@ def test_cost_study_and_weight_weld_study_mark_low_confidence(monkeypatch):
     assert row['status'] == 'OK, LOW CONFIDENCE'
     assert window._confidence_row(structure)[0] == 'Buckling confidence'
     assert 'MUCH HIGHER' in window._confidence_row(structure)[1]
-    assert '_show_confidence()' in inspect.getsource(window._show_cost_study_result)
     _show_in_a_stub_window(window, structure, monkeypatch)
-    assert '_confidence_row(' in inspect.getsource(window._build_cost_study_report)
 
 
 def _show_in_a_stub_window(window, structure, monkeypatch):
@@ -222,10 +220,24 @@ def _show_in_a_stub_window(window, structure, monkeypatch):
 
     monkeypatch.setattr(tkinter, 'Label', Label)
     monkeypatch.setattr(solver_feedback, 'run_in_background', lambda widget, work, done: done(work()))
-    window._frame = window._result_label = None
+    # The real renderer of the cost study, so that a lost call of the warning or of the report row is seen.
+    ignored = types.SimpleNamespace(config=lambda **kwargs: None, update=lambda: None, set=lambda value: None,
+                                    get=lambda: 'anysmart')
+    for name in ('_result_label', '_opt_actual_running_time', '_new_opt_spacing', '_new_opt_pl_thk',
+                 '_new_opt_web_h', '_new_opt_web_thk', '_new_opt_fl_w', '_new_opt_fl_thk', '_new_algorithm',
+                 '_new_pressure_side', '_new_slamming_pressure', '_new_span'):
+        setattr(window, name, ignored)
+    window.draw_properties = lambda: None
+    window.get_running_time = lambda: (1, 1)
+    window._get_optimizer_count_label = lambda: 'Candidates'
+    window._get_weld_bias_for_optimization = lambda: 0.0
+    reports = []
+    window._show_cost_study_report = reports.append
+    window._frame = None
     window._opt_results = (structure,)
-    window._show_confidence()
+    window._show_cost_study_result({'steel': 1.0, 'weld': 1.0}, 0.0)
     assert texts and 'MUCH HIGHER' in texts[-1]
+    assert 'MUCH HIGHER' in dict(reports[0]['summary'])['Buckling confidence']
 
 
 # -- 7. the worker thread --------------------------------------------------------------------------------------------
