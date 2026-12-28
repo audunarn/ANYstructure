@@ -194,7 +194,38 @@ def test_cost_study_and_weight_weld_study_mark_low_confidence(monkeypatch):
     assert window._confidence_row(structure)[0] == 'Buckling confidence'
     assert 'MUCH HIGHER' in window._confidence_row(structure)[1]
     assert '_show_confidence()' in inspect.getsource(window._show_cost_study_result)
+    _show_in_a_stub_window(window, structure, monkeypatch)
     assert '_confidence_row(' in inspect.getsource(window._build_cost_study_report)
+
+
+def _show_in_a_stub_window(window, structure, monkeypatch):
+    """The confidence shown by the window after an optimisation, without a display."""
+    import tkinter
+
+    texts = []
+
+    class Label:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def config(self, text):
+            texts.append(text)
+
+        def place(self, **kwargs):
+            pass
+
+        def place_forget(self):
+            pass
+
+        def lift(self):
+            pass
+
+    monkeypatch.setattr(tkinter, 'Label', Label)
+    monkeypatch.setattr(solver_feedback, 'run_in_background', lambda widget, work, done: done(work()))
+    window._frame = window._result_label = None
+    window._opt_results = (structure,)
+    window._show_confidence()
+    assert texts and 'MUCH HIGHER' in texts[-1]
 
 
 # -- 7. the worker thread --------------------------------------------------------------------------------------------

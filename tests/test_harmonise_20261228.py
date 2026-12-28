@@ -12,7 +12,7 @@ from anystruct import optimize_multiple_window as multiple
 STOCKY = 'eq. 7.35 (stocky plates)'
 DELTAS = np.array([0.05, 0.004, 0.05, 0.002, 0.05, 0.004])
 STIFFENED = dict(ex.obj_dict, **{'puls stiffener end': ['Continuous', '']})
-CHECKS = {'prescriptive': (True, True, True, False, False, False, False, False, False, False),
+CHECKS = {'prescriptive': (True, True, True, True, False, False, False, False, False, False),
           'semianalytical': (True, True, True, False, False, False, False, True, False, False)}
 
 

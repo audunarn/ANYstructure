@@ -137,8 +137,8 @@ def test_harmonised_candidates_use_the_line_pressure(checks, solver_pressures, m
     assert set(solver_pressures + ml_pressures) == {PRESSURE_MPA}
 
 
-def test_the_chosen_panel_passes_the_main_window_check():
-    """The main window: usage factor with gamma_M and the line pressure, at most 1."""
+def test_the_chosen_panel_passes_the_design_check():
+    """As the main window: usage factor with gamma_M and the line pressure, at most 1."""
     chosen = _optimise(_structure(), PRESSURE_MPA, SEMI)[0]
     assert chosen is not None
     pressure_kpa = PRESSURE_MPA * 1000
@@ -149,6 +149,37 @@ def test_the_chosen_panel_passes_the_main_window_check():
     selected = op._puls_selected_method(chosen.Plate.get_puls_method())
     assert not refusal
     assert (buckling if selected == 'buckling' else ultimate) <= 1.0
+
+
+@pytest.mark.gui
+def test_the_chosen_panel_passes_the_main_window_check(monkeypatch):
+    """The panel chosen for an example line, put back on that line, is accepted by the main window itself."""
+    tk = pytest.importorskip('tkinter')
+    from anystruct import main_application
+
+    monkeypatch.setattr(main_application.Application, '_prompt_startup_calculation_mode', lambda self: None)
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        app = main_application.Application(root)
+        app.open_example()
+        app._line_to_struc = {'line3': app._line_to_struc['line3']}
+        app._new_buckling_method.set('SemiAnalytical S3/U3')
+        line = app._line_to_struc['line3'][0]
+        span, girder_lg = line.Plate.span, line.Plate.girder_lg
+        pressure = app.get_highest_pressure('line3')['normal'] / 1000
+        chosen = op.run_optmizataion(
+            line, np.array([0.7, 0.012, 0.25, 0.010, 0.10, 0.012, span, girder_lg]),
+            np.array([0.7, 0.030, 0.45, 0.012, 0.15, 0.020, span, girder_lg]), pressure / 1000, DELTAS,
+            algorithm='anysmart', const_chk=SEMI, processes=1, use_weight_filter=False,
+            material_factor=float(app._new_material_factor.get()))[0]
+        assert chosen is not None
+        app._line_to_struc['line3'][0] = chosen
+        state = app.get_color_and_calc_state()['SemiAnalytical']['line3']
+        selected = op._puls_selected_method(chosen.Plate.get_puls_method())
+        assert state[selected + ' UF'] <= 1.0
+    finally:
+        root.destroy()
 
 
 def test_the_solves_use_the_chosen_number_of_processes(monkeypatch):
