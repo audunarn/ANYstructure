@@ -1265,10 +1265,10 @@ class CreateOptimizeWindow():
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
         selected_mat_fac = self._prepare_structure_for_optimization()
         # What this run searches with, for the check of its result when it is returned.
-        self._run_record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
+        record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
                                 checks=self._get_constraint_tuple(), fat_press=self._get_fatigue_pressure_tuple(),
                                 ml_algo=self._get_ml_algo_for_optimization())
-        return op.run_optmizataion(self._initial_calc_obj, self.get_lower_bounds(),
+        results = op.run_optmizataion(self._initial_calc_obj, self.get_lower_bounds(),
                                    self.get_upper_bounds(), self._new_design_pressure.get(),
                                    self.get_deltas(), algorithm=self._new_algorithm.get(),
                                    trials=self._new_algorithm_random_trials.get(),
@@ -1287,6 +1287,9 @@ class CreateOptimizeWindow():
                                    builtup_stiffener=self._new_include_builtup_weld.get(),
                                    weld_metric=self._get_weld_metric_for_optimization(),
                                    cost_factors=cost_factors)
+        if results and results[0] is not None:
+            results[0].run_record = record  # follows the accepted candidate; a later run does not replace it
+        return results
 
     def open_cost_study_window(self):
         cost_window = tk.Toplevel(self._frame)
@@ -2282,9 +2285,11 @@ class CreateOptimizeWindow():
         Return does not change the loads of the line. A panel optimised for another design or slamming pressure is
         checked with the line's own; if it fails, the user chooses whether to install it.
         '''
-        record = getattr(self, '_run_record', None)
+        record = getattr(self._opt_results[0], 'run_record', None)
         if record is None:
-            return True
+            messagebox.showinfo(title='Nothing to return', message='It is not known what this result was optimised '
+                                                                   'for. Run the optimisation again.')
+            return False
         run = record['pressure'], record['slamming']
         own = self._lateral_pressure, self._slamming_pressure
         if all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) for a, b in zip(run, own)):
