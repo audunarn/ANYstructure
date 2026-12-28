@@ -21,6 +21,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+try:
+    from anystruct import solver_feedback
+except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
+
 
 Point3D = tuple[float, float, float]
 Vector3D = tuple[float, float, float]
@@ -212,6 +217,16 @@ class FeaBucklingPanel:
     buckling_result: dict[str, Any] | None = None
     usage_factor: float | None = None
 
+    @property
+    def low_confidence(self) -> bool:
+        return _low_confidence(self.buckling_result)
+
+
+def _low_confidence(buckling_result: object) -> bool:
+    """True when the SemiAnalytical usage factor of one stored panel calculation has low confidence."""
+    result = buckling_result.get("result") if isinstance(buckling_result, dict) else None
+    return isinstance(result, dict) and result.get("confidence") == "low"
+
 
 @dataclass(frozen=True)
 class FeaBucklingSession:
@@ -225,6 +240,23 @@ class FeaBucklingSession:
     frd_summary: dict[str, Any] | None = None
     diagnostics: tuple[str, ...] = ()
     active_load_case: int | None = None
+
+    def __post_init__(self) -> None:
+        low = [
+            panel.field_id for panel in self.panels if _low_confidence(panel.buckling_result)
+        ]
+        if low:
+            note = (f"LOW CONFIDENCE in the SemiAnalytical usage factor of {len(low)} panel(s), see the panel "
+                    f"details: {', '.join(map(str, low[:20]))}{' ...' if len(low) > 20 else ''}")
+            object.__setattr__(self, "diagnostics", tuple(self.diagnostics) + (note,))
+        warned: dict[str, list[str]] = {}
+        for panel in self.panels:
+            warning = (panel.buckling_result or {}).get("warning")
+            if warning:
+                warned.setdefault(warning, []).append(str(panel.field_id))
+        for warning, ids in warned.items():
+            note = f"{warning} Panel(s): {', '.join(ids[:20])}{' ...' if len(ids) > 20 else ''}"
+            object.__setattr__(self, "diagnostics", tuple(self.diagnostics) + (note,))
 
     @property
     def load_cases(self) -> tuple[int, ...]:
@@ -270,6 +302,7 @@ class FeaBucklingSession:
                 "plot_bounds": list(panel.plot_bounds),
                 "surface_3d": surface_records.get(panel.field_id),
                 "usage_factor": panel.usage_factor,
+                "low_confidence": panel.low_confidence,
                 "anystructure_input": panel.anystructure_input,
                 "stress": None if panel.stress is None else summarize_panel_stresses([panel.stress])[0],
                 "buckling_result": panel.buckling_result,
@@ -890,7 +923,12 @@ def format_panel_buckling_details(panel: Any, uf_basis: str | None = None) -> st
     failed_check = failed_separate_check(panel)
     if failed_check:
         lines.append(f"SEPARATE CHECK FAILED: {failed_check}")
+    if result_record.get("warning"):
+        lines.append(f"WARNING: {result_record['warning']}")
     result = result_record.get("result")
+    if isinstance(result, dict):
+        lines.extend(solver_feedback.confidence_lines(result.get("confidence") == "low",
+                                                      result.get("confidence_reasons") or []))
     if isinstance(result, dict) and result:
         lines.append("")
         lines.append("Calculated usage factors and results:")
@@ -1015,6 +1053,10 @@ def calculate_field_buckling(
                 "stress": summarize_panel_stresses([stress])[0],
                 "result": buckling_result,
             }
+            girder_note = solver_feedback.girder_note(
+                girder is not None and domain == "Flat plate, stiffened with girder", calculation_method)
+            if girder_note:
+                result_record["warning"] = girder_note
             selected_uf = _selected_uf_from_buckling_result(result_record)
             api_available = (
                 bool(buckling_result.get("available", True))
@@ -1025,6 +1067,7 @@ def calculate_field_buckling(
             # reports ``available`` differently.
             result_record["available"] = selected_uf is not None or api_available
             result_record["usage_factor"] = selected_uf
+            result_record["low_confidence"] = _low_confidence(result_record)  # as the session flag
             if selected_uf is None and isinstance(buckling_result, dict):
                 result_record["error"] = str(
                     buckling_result.get("error")
@@ -1385,6 +1428,7 @@ def plot_plate_fields_3d(
     value_label: str = "UF",
     cmap_name: str = "tab20",
     annotate: bool = True,
+    low_confidence: Sequence[str] = (),
     dpi: int = 180,
 ) -> Any:
     """Plot discovered buckling panels as 3D shell-panel surfaces only."""
@@ -1406,6 +1450,7 @@ def plot_plate_fields_3d(
         value = record.get("value")
         if norm is not None:
             color = _usage_colour(value, norm, cmap)
+            color = solver_feedback.marked_uf("", color, record["field_id"] in low_confidence, value)[1]
         else:
             color = cmap(record["index"] % max(len(records), 1))
         collection = Poly3DCollection(
@@ -1420,6 +1465,7 @@ def plot_plate_fields_3d(
         if annotate:
             centroid = record["centroid"]
             label = _usage_label(record["field_id"].replace("field_", ""), value)
+            label, _ = solver_feedback.marked_uf(label, None, record["field_id"] in low_confidence, value, "\n")
             ax.text(centroid[0], centroid[1], centroid[2], label, fontsize=7, ha="center", va="center")
 
     _set_equal_3d_limits(ax, all_points)
@@ -2904,6 +2950,7 @@ def plot_plate_fields(
     field_values: dict[str, float] | None = None,
     value_label: str = "UF",
     cmap_name: str = "tab20",
+    low_confidence: Sequence[str] = (),
     dpi: int = 180,
 ) -> Any:
     """Plot inferred buckling panels in the base-plate plane.
@@ -2938,6 +2985,7 @@ def plot_plate_fields(
         field_value = None if field_values is None else field_values.get(field_item.field_id)
         if norm is not None:
             color = _usage_colour(field_value, norm, cmap)
+            color = solver_feedback.marked_uf("", color, field_item.field_id in low_confidence, field_value)[1]
         else:
             color = cmap(index % max(len(fields), 1))
         ax.add_patch(
@@ -2953,6 +3001,8 @@ def plot_plate_fields(
         )
         if annotate and width > 0.0 and height > 0.0:
             label = _usage_label(field_item.field_id.replace("field_", ""), field_value)
+            label, _ = solver_feedback.marked_uf(label, None, field_item.field_id in low_confidence, field_value,
+                                                  "\n")
             ax.text(
                 lower_longitudinal + width / 2.0,
                 lower_transverse + height / 2.0,
@@ -3497,9 +3547,17 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
     result = item.get("result", item)
     if not isinstance(result, dict):
         return _first_finite_float(result)
-    if result.get("selected UF") is not None and _safe_float(result["selected UF"]) is None:
+    if "selected UF" in result and _safe_float(result["selected UF"]) is None:
         # The method gave no usage factor. Other keys, such as the separate 'plate lateral pressure UF', do not replace it.
         return None
+    if "selected UF" not in result and (
+            str(item.get("calculation_method") or result.get("method") or "").startswith(("SemiAnalytical", "ML-"))
+            or "buckling UF" in result or "plate lateral pressure UF" in result):
+        return math.inf  # no selected usage factor is a failure, never replaced by another one
+    if solver_feedback.is_prescriptive(result):  # RP-C201
+        checked = solver_feedback.checked_prescriptive(result)
+        values = [uf for _, uf in solver_feedback.prescriptive_usage_factors(checked)]
+        return max(values, default=None)
     cylinder_uf = _find_cylinder_usage_factor(result)
     if cylinder_uf is not None:
         return cylinder_uf
@@ -6734,6 +6792,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             annotate=not args.no_plot_labels,
             field_values=field_values,
             value_label="UF",
+            low_confidence=[str(item.get("field_id")) for item in payload.get("buckling_results", [])
+                            if item.get("low_confidence")],
         )
         from matplotlib import pyplot as plt
 

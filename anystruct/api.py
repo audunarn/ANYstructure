@@ -141,6 +141,14 @@ def run_sesam_fem_static(path, **kwargs):
     return _DummySesamStaticRun(str(path), imported, displacements, solver_info)
 
 
+try:
+    from anystruct import solver_feedback as _feedback
+    from anystruct.semianalytical_design import with_design_yield as _with_design_yield
+except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback as _feedback
+    from ANYstructure.anystruct.semianalytical_design import with_design_yield as _with_design_yield
+
+
 class FlatStru(_buckling_api.FlatStru):
     '''
     API class for all flat plates.\n
@@ -236,6 +244,34 @@ class FlatStru(_buckling_api.FlatStru):
         api_result["selected UF"] = self._selected_buckling_uf(api_result)
         return api_result
 
+    def _semi_analytical_buckling_results(self):
+        '''
+        The result of anybuckling.api.FlatStru, with 'confidence_reasons' when the confidence is low. Low confidence
+        of the solve with fy / gamma_M under pressure counts too. The usage factors are not touched.
+        '''
+        result = super()._semi_analytical_buckling_results()
+        result["confidence_reasons"] = []
+        if result.get("valid prediction") != 1:
+            return result
+        solver = _optimize_module().semi_analytical
+        structure = self._FlatStructure
+        pressure = self._design_pressure_kpa()
+        solves = []
+        try:
+            if result.get("confidence") == "low":
+                solves.append(solver.solve_anystructure_panel(structure, pressure))
+            mat_fac = result["material factor"]
+            if (hasattr(_buckling_api.FlatStru, "_design_yield_usage_factors") and mat_fac != 1
+                    and structure.lat_press * structure._lat_load_factor > 0):
+                solves.append(solver.solve_anystructure_panel(_with_design_yield(structure, mat_fac), pressure))
+            low, reasons = _feedback.combine_confidence(solves)
+        except Exception as err:
+            low, reasons = True, [f"The confidence could not be determined: {err}"]
+        if low:
+            result["confidence"] = "low"
+            result["confidence_reasons"] = reasons
+        return result
+
     def set_ml_buckling_model(self, ml_algo):
         """
         Set the numeric ML model/scaler bundle used by the ``ML-Numeric (PULS based)`` method.
@@ -271,6 +307,8 @@ class FlatStru(_buckling_api.FlatStru):
         '''
         method = self._buckling_method if calculation_method is None else calculation_method
         api_helpers.assert_choice(method, api_helpers.BUCKLING_CALCULATION_METHODS, 'calculation_method')
+        if 'torsional_buckling_beta' in kwargs and not _feedback.BETA_SUPPORTED:
+            raise ValueError(_feedback.BETA_UNSUPPORTED_REASON)
         # ANYbuckling does not know the ML method, so it is given one of its own and the choice is stored here.
         super().set_buckling_parameters(
             api_helpers.BUCKLING_CALCULATION_METHODS[0] if method == ML_NUMERIC_METHOD else method, *args, **kwargs)

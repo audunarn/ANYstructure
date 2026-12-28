@@ -317,6 +317,7 @@ class FlatStructurePropertyService:
             'pressure side': [values['pressure_side'], ''],
             'fabrication method stiffener': [buckling_values['fabrication_method_stiffener'], ''],
             'fabrication method girder': [buckling_values['fabrication_method_girder'], ''],
+            'torsional buckling beta': [buckling_values.get('torsional_buckling_beta', '1.0'), ''],
             'calculation domain': [request.calculation_domain, ''],
         }
 

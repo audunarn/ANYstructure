@@ -14,6 +14,7 @@ from tkinter import filedialog
 from matplotlib import pyplot as plt
 
 try:
+    from anystruct import solver_feedback
     import anystruct.main_application
     import anystruct.optimize as op
     import anystruct.example_data as test
@@ -23,6 +24,7 @@ try:
     import anystruct.calc_structure
     from anystruct.helper import *
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     import ANYstructure.anystruct.main_application
     import ANYstructure.anystruct.optimize as op
     import ANYstructure.anystruct.example_data as test
@@ -880,6 +882,7 @@ class CreateOptGeoWindow():
         #         return
         self.draw_select_canvas(opt_results=self._geo_results)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self, load_pre=False, save_results=False, harmonize=False):
         '''
         Function when pressing the optimization botton inside this window.
@@ -1076,8 +1079,27 @@ class CreateOptGeoWindow():
 
         save_file, xplot, yplot = self.draw_result_text(self._geo_results, save_to_file=filename)
         self.draw_select_canvas(opt_results=self._geo_results, save_file=save_file)
+        self._show_confidence()
 
         self._show_weight_figure(xplot, yplot)
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panels of every field division, on the window.'''
+        panels, checked = [], []
+        for fields, result in self._geo_results.items():
+            for number, field in enumerate(result[1], start=1):
+                chosen = None if field[0] is None else field[0]
+                chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+                if chosen is None:
+                    continue
+                name = f'{len(result[1])} plate fields, field {number}: '
+                checked.append((name, chosen))
+                if self._new_check_buckling_semi_analytical.get():
+                    pressure = getattr(chosen, 'optimization_lateral_pressure', None)  # MPa
+                    panels.append((name, copy.deepcopy(chosen), None if pressure is None else pressure * 1000))
+        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked))
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}), relx=1.0, rely=1.0, x=-10, y=-10, anchor='se', width=760)
 
     def opt_get_fractions(self):
         ''' Finding initial number of fractions '''
@@ -1452,9 +1474,9 @@ class CreateOptGeoWindow():
 
         if line != None:
             if __name__ == '__main__':
-                lateral_press = 0.2  # for testing
+                lateral_press = 200  # kPa, for testing
             else:
-                lateral_press = self.app.get_highest_pressure(line)['normal'] / 1e6
+                lateral_press = self.app.get_highest_pressure(line)['normal'] / 1000
             self._canvas_opt.create_text(250, self._prop_canvas_dim[1] - 10,
                                          text='Lateral pressure: ' + str(lateral_press) + ' kPa',
                                          font='Verdana 10 bold', fill='red')
@@ -1718,7 +1740,10 @@ class CreateOptGeoWindow():
                                          if max_weight != 0 else '',
                                          anchor='w', font=text_type)
 
-            self._canvas_opt.create_text([start_x + 330, y_loc], text=str(all(check_ok)),
+            all_ok = str(all(check_ok))
+            if any(getattr(val[0], 'not_checked', None) for val in value[1]):
+                all_ok += ' (NOT all checks run)'
+            self._canvas_opt.create_text([start_x + 330, y_loc], text=all_ok,
                                          anchor='w', font=text_type)
 
             if save_to_file is not None:
@@ -1728,6 +1753,10 @@ class CreateOptGeoWindow():
                                      str(round(self._geo_results[key][0] / max_weight, 3))
                                      + '\n' if max_weight != 0 else
                 '' + ' ' + str(all(check_ok)) + '\n')
+                for line in solver_feedback.not_checked_lines(
+                        [(f'{len(value[1])} plate fields, field {number}: ', val[0])
+                         for number, val in enumerate(value[1], start=1)]):
+                    save_file.write(line + '\n')
             if self._geo_results[key][1][0][0] is not None:
                 xplot.append(round(self._geo_results[key][1][0][0].Plate.span, 4))
                 yplot.append(round(self._geo_results[key][0] / max_weight, 4))

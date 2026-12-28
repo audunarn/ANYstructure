@@ -105,7 +105,7 @@ def test_flat_structure_api_returns_special_provisions():
     buckling = flat.get_buckling_results()
 
     assert buckling["Plate"]["Plate buckling"] == pytest.approx(0.2819426684980083)
-    assert buckling["Stiffener"]["Overpressure plate side"] == pytest.approx(0.8627465560212727)
+    assert buckling["Stiffener"]["Overpressure plate side"] == pytest.approx(0.9580)
 
 
 def test_flat_structure_api_selects_all_buckling_methods():

@@ -12,6 +12,7 @@ from tkinter import messagebox
 import decimal
 from _tkinter import TclError
 import multiprocessing
+import textwrap
 import ctypes
 from matplotlib import pyplot as plt
 import matplotlib
@@ -31,6 +32,7 @@ try:
     from anystruct.helper import *
     import anystruct.optimize as op
     from anystruct.semianalytical_design import design_usage_factors, design_usage_note
+    from anystruct import solver_feedback
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -71,6 +73,7 @@ except ModuleNotFoundError:
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as op
     from ANYstructure.anystruct.semianalytical_design import design_usage_factors, design_usage_note
+    from ANYstructure.anystruct import solver_feedback
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -129,6 +132,12 @@ class NewStructureProperties:
     ring_stf_dict: Any = None
     ring_frame_dict: Any = None
     geometry: Any = None
+
+
+def fea_panel_uf_text(panel, text, separator=' '):
+    '''The usage factor text of an FE result panel, marked when the confidence is low.'''
+    return solver_feedback.marked_uf(text, None, getattr(panel, 'low_confidence', False), uf=panel.usage_factor,
+                                     separator=separator)[0]
 
 
 class Application():
@@ -920,6 +929,8 @@ class Application():
         self._new_buckling_km2.set(24)
         self._new_buckling_fab_method_stf.set('welded')
         self._new_buckling_fab_method_girder.set('welded')
+        self._new_buckling_torsional_beta = tk.StringVar()
+        self._new_buckling_torsional_beta.set(solver_feedback.BETA_DEFAULT)
 
         # Setting default values to tkinter variables
         self._new_material.set(355)
@@ -1174,6 +1185,15 @@ class Application():
                                                    width=int(ent_width * 1)),
                                          ttk.Entry(self._tab_prop, textvariable=self._new_buckling_lf_stresses,
                                                    width=int(ent_width * 1))]
+
+        self._lab_torsional_beta = ttk.Label(self._tab_prop, text='Torsional buckling beta (stiffener)')
+        self._ent_torsional_beta = ttk.OptionMenu(self._tab_prop, self._new_buckling_torsional_beta,
+                                                  solver_feedback.BETA_DEFAULT, *solver_feedback.BETA_CHOICES)
+        self._lab_torsional_beta_reason = ttk.Label(
+            self._tab_prop, font=self._text_size['Text 8'],
+            text='Fixed: a choice needs a newer ANYbuckling than the installed one.')
+        if not solver_feedback.BETA_SUPPORTED:
+            self._ent_torsional_beta.configure(state='disabled')
 
         self._lab_puls_acceptance = ttk.Label(self._tab_prop, text='Buckling acceptance')
         self._lab_puls_int_gt = ttk.Label(self._tab_prop, text='Int-integrated GL-free left/right GT-free top/bottom')
@@ -3292,6 +3312,13 @@ class Application():
                 buckling_lab.place(relx=hor_start, rely=vert_start + idx * delta_y)
                 buckling_ent.place(relx=hor_start + 5 * delta_x, rely=vert_start + idx * delta_y)
                 idx += 1
+            if flat_stf and self._new_buckling_method.get() == 'DNV-RP-C201 - prescriptive':
+                self._lab_torsional_beta.place(relx=hor_start, rely=vert_start + idx * delta_y)
+                self._ent_torsional_beta.place(relx=hor_start + 5 * delta_x, rely=vert_start + idx * delta_y)
+                idx += 1
+                if not solver_feedback.BETA_SUPPORTED:
+                    self._lab_torsional_beta_reason.place(relx=hor_start, rely=vert_start + idx * delta_y)
+                    idx += 1
             for buckling_lab, buckling_ent in zip(self._flat_gui_lab_buckling, self._flat_gui_buckling):
                 buckling_lab.place_forget()
                 buckling_ent.place_forget()
@@ -3566,7 +3593,8 @@ class Application():
                      self._flat_gui_os_c101_provisions + \
                      self._flat_gui_lab_buckling + self._flat_gui_buckling + self._flat_gui_headlines + \
                      self._flat_gui_buc_lab_common + self._flat_gui_buc_common_opt + self._flat_gui_buc_girder_opt + \
-                     self._flat_gui_buc_lab_stf_girder + self._flat_gui_buc_stf_opt + self._flat_gui_girder_moment_factor
+                     self._flat_gui_buc_lab_stf_girder + self._flat_gui_buc_stf_opt + self._flat_gui_girder_moment_factor + \
+                     [self._lab_torsional_beta, self._ent_torsional_beta, self._lab_torsional_beta_reason]
         for item in to_process:
             item.place_forget()
 
@@ -4022,7 +4050,8 @@ class Application():
                 selected_panel = session.panel(self._fea_selected_panel_id)
             except KeyError:
                 selected_panel = None
-        uf_text = '-' if selected_panel is None or selected_panel.usage_factor is None else f'{selected_panel.usage_factor:.3g}'
+        uf_text = '-' if selected_panel is None or selected_panel.usage_factor is None else \
+            fea_panel_uf_text(selected_panel, f'{selected_panel.usage_factor:.3g}')
         source_text = 'No FE file loaded' if session is None else os.path.basename(session.inp_path)
         line_text = '-'
         domain_text = '-'
@@ -4757,8 +4786,8 @@ class Application():
                 y_scaled
             )[0]
 
-            buckling_uf_raw = float(y_numeric[0])
-            ultimate_uf_raw = float(y_numeric[1])
+            buckling_uf_raw = float(solver_feedback.usage(y_numeric[0]))
+            ultimate_uf_raw = float(solver_feedback.usage(y_numeric[1]))
 
             return {
                 'available': True,
@@ -4791,14 +4820,14 @@ class Application():
         Therefore the acceptance limit is 1.0.
         """
         try:
-            return 'green' if float(uf) <= 1.0 else 'red'
+            return 'green' if float(solver_feedback.usage(uf)) <= 1.0 else 'red'
         except Exception:
             return 'red'
 
     def _semi_analytical_uf_color(self, uf):
         """SemiAnalytical UF is material-factored before pass/fail coloring."""
         try:
-            return 'green' if float(uf) <= 1.0 else 'red'
+            return 'green' if float(solver_feedback.usage(uf)) <= 1.0 else 'red'
         except Exception:
             return 'red'
 
@@ -5018,13 +5047,9 @@ class Application():
                 color_thk = 'green' if obj_scnt_calc_pl.is_acceptable_pl_thk(design_pressure) else 'red'
                 rec_for_color[current_line]['plate thickness'] = (min_thk / 1000) / obj_scnt_calc_pl.get_pl_thk()
                 all_obj.lat_press = design_pressure / 1000
-                buckling = all_obj.plate_buckling()
+                buckling = solver_feedback.checked_prescriptive(all_obj.plate_buckling())
 
-                all_buckling_uf_list = list()
-                for buc_domain, domain_results in buckling.items():
-                    for uf_text, uf_num in domain_results.items():
-                        if buc_domain != 'Local buckling':
-                            all_buckling_uf_list.append(uf_num)
+                all_buckling_uf_list = [uf for _, uf in solver_feedback.prescriptive_usage_factors(buckling)]
                 color_buckling = 'green' if all([uf <= 1 for uf in all_buckling_uf_list]) \
                     else 'red'
                 rec_for_color[current_line]['rp buckling'] = max(all_buckling_uf_list)
@@ -5595,17 +5620,18 @@ class Application():
                         semi_analytical_error = semi_analytical_result.get('invalid_reason') or ''
 
                     semi_analytical_buc_raw = (
-                        float(semi_analytical_result.get('buckling_usage_factor', float('inf')))
+                        float(solver_feedback.usage(semi_analytical_result.get('buckling_usage_factor')))
                         if semi_analytical_valid else float('inf')
                     )
                     semi_analytical_ult_raw = (
-                        float(semi_analytical_result.get('ultimate_usage_factor', float('inf')))
+                        float(solver_feedback.usage(semi_analytical_result.get('ultimate_usage_factor')))
                         if semi_analytical_valid else float('inf')
                     )
+                    semi_analytical_solves = [semi_analytical_result]
                     semi_analytical_buc_uf, semi_analytical_ult_uf, refusal = design_usage_factors(
                         op.semi_analytical, all_obj, design_pressure, semi_analytical_mat_fac,
                         semi_analytical_buc_raw, semi_analytical_ult_raw,
-                    )
+                        solves=semi_analytical_solves)
                     if refusal:
                         semi_analytical_valid = False
                         semi_analytical_error = f'solve with fy/gamma_M refused: {refusal}'
@@ -5630,6 +5656,8 @@ class Application():
                             'SemiAnalytical S3/U3 unsupported or invalid',
                         )
 
+                    semi_analytical_low, semi_analytical_reasons = solver_feedback.combine_confidence(
+                        semi_analytical_solves) if semi_analytical_valid else (False, [])
                     return_dict['SemiAnalytical'][current_line] = {
                         'buckling UF': semi_analytical_buc_uf,
                         'ultimate UF': semi_analytical_ult_uf,
@@ -5638,7 +5666,10 @@ class Application():
                         'material factor': semi_analytical_mat_fac,
                         'acceptance': semi_analytical_acceptance,
                         'panel family': semi_analytical_result.get('panel_family', None),
-                        'confidence': semi_analytical_result.get('confidence', None),
+                        'confidence': 'low' if semi_analytical_low
+                        else semi_analytical_result.get('confidence', None),
+                        'low confidence': semi_analytical_low,
+                        'confidence_reasons': semi_analytical_reasons,
                         'error': semi_analytical_error,
                         'controlling limit': semi_analytical_strength.get('controlling_limit', ''),
                         'critical mode': semi_analytical_buckling.get('critical_mode', ''),
@@ -5963,7 +5994,7 @@ class Application():
                 for stress_list, this_stress in zip([sig_x, sig_y1, sig_y2, tau_xy],
                                                     [line_data[0].Plate.sigma_x1, line_data[0].Plate.sigma_y1,
                                                      line_data[0].Plate.sigma_y2, line_data[0].Plate.tau_xy]):
-                    if type(stress_list) == float:
+                    if np.isscalar(stress_list):  # a cylinder line above left one, also a NumPy number
                         res.append(1)
                     elif len(stress_list) == 1:
                         res.append(1)
@@ -6070,6 +6101,9 @@ class Application():
         if not bool(self._fea_color_code.get()):
             return '#cfd6df'
         failed_check = panel is not None and fe_plate_fields.failed_separate_check(panel) is not None
+        if (not failed_check and panel is not None and panel.usage_factor is not None
+                and getattr(panel, 'low_confidence', False) and panel.usage_factor <= 1):
+            return 'orange'  # a low-confidence pass does not look like an ordinary one
         if failed_check or (panel is not None and panel.usage_factor is not None):
             uf_min, uf_max = self._fea_uf_color_limits()
             value = uf_max if failed_check else max(min(float(panel.usage_factor), uf_max), uf_min)
@@ -6523,7 +6557,7 @@ class Application():
             if self._fea_show_panel_text.get():
                 label_parts.append(field_id.replace('field_', '').replace('cyl_', ''))
             if self._fea_show_uf_text.get() and panel is not None and panel.usage_factor is not None:
-                label_parts.append(f'UF {panel.usage_factor:.2f}')
+                label_parts.append(fea_panel_uf_text(panel, f'UF {panel.usage_factor:.2f}', '\n'))
             if label_parts:
                 centroid = record.get('centroid', (0.0, 0.0, 0.0))
                 normal = record.get('normal', (0.0, 0.0, 1.0))
@@ -7151,7 +7185,7 @@ class Application():
             if self._fea_show_panel_text.get():
                 label_parts.append(field_id.replace('field_', '').replace('cyl_', ''))
             if self._fea_show_uf_text.get() and panel.usage_factor is not None:
-                label_parts.append(f'UF {panel.usage_factor:.2f}')
+                label_parts.append(fea_panel_uf_text(panel, f'UF {panel.usage_factor:.2f}', '\n'))
             if label_parts:
                 ax.text(
                     label_point[0],
@@ -7414,6 +7448,8 @@ class Application():
                                     state['colors'][line][key] == 'green'
                                     for key in ['fatigue', 'section', 'shear', 'thickness']
                                 ]) else 'red'
+                            color = solver_feedback.shown_color(
+                                color, state.get('SemiAnalytical', {}).get(line, {}).get('low confidence'))
                         elif self._new_buckling_method.get() in [
                             'ML-Numeric (PULS based)',
                         ]:
@@ -7799,9 +7835,13 @@ class Application():
                                                   text=this_text)
             else:
                 color = state['color code']['lines'][line]['rp uf color']
+                uf = state['color code']['lines'][line]['rp uf']
+                this_text, color = solver_feedback.marked_uf(
+                    str(round(uf, 2)), color, self._new_buckling_method.get() == 'SemiAnalytical S3/U3' and
+                    state.get('SemiAnalytical', {}).get(line, {}).get('low confidence'), uf=uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
-                                                  text=round(state['color code']['lines'][line]['rp uf'], 2))
+                                                  text=this_text)
 
         elif self._new_colorcode_utilization.get() == True and self._new_buckling_method.get() == 'SemiAnalytical S3/U3':
             if line in self._line_to_struc and self._line_to_struc[line][5] is not None:
@@ -7825,6 +7865,8 @@ class Application():
                         uf = semi_analytical.get('buckling UF', float('inf'))
                         color = utilization_color(uf)
                         this_text = 'buc UF=' + str(round(uf, 3))
+                    this_text, color = solver_feedback.marked_uf(this_text, color,
+                                                                 semi_analytical.get('low confidence'), uf=uf)
                 else:
                     color = 'red'
                     this_text = semi_analytical_valid.get('valid label', 'invalid')
@@ -7982,6 +8024,8 @@ class Application():
                         semi_analytical_colors.get('ultimate', 'red') == 'green'
                     ]) else 'red'
                     this_text = 'max UF=' + str(round(total_uf, 3))
+                    this_text, color = solver_feedback.marked_uf(this_text, color,
+                                                                 semi_analytical.get('low confidence'))
                 else:
                     color = 'red'
                     this_text = semi_analytical_valid.get('valid label', 'invalid')
@@ -8202,7 +8246,11 @@ class Application():
                     '''
 
                     self._result_canvas.create_text([x * 1, (y + (start_y + 0) * dy) * 1],
-                                                    text='Buckling results DNV-RP-C201 - prescriptive - (plate, stiffener, girder):',
+                                                    text='Buckling results DNV-RP-C201 - prescriptive - (plate, stiffener, girder):'
+                                                         + ('' if obj_scnt_calc_stf is None else
+                                                            '  torsional beta used: '
+                                                            + solver_feedback.beta_used_text(
+                                                                state['buckling'][current_line])),
                                                     font=self._text_size["Text 9 bold"], anchor='nw',
                                                     fill=self._color_text)
 
@@ -8298,6 +8346,14 @@ class Application():
                                                     font=self._text_size["Text 9 bold"],
                                                     anchor='nw', fill=color_buckling)
 
+                    sniped_uf = buckling['Local buckling'].get('Sniped end plate yield')
+                    if sniped_uf is not None:
+                        self._result_canvas.create_text(
+                            [x, (y + (start_y + 8) * dy) * 1],
+                            text=f'Plate yield at the sniped stiffener end, UF: {sniped_uf:.3f}',
+                            font=self._text_size["Text 9 bold"], anchor='nw',
+                            fill='red' if sniped_uf > 1 else 'green')
+
                     gweb = round(buckling['Local buckling']['Girder'][0], 3)  # *1000
                     gfl = round(buckling['Local buckling']['Girder'][1], 3)  # *1000
                     self._result_canvas.create_text([x + dx * x_mult, (y + (start_y + 6) * dy) * 1],
@@ -8338,6 +8394,14 @@ class Application():
                     )
 
                     line_offset = 1
+                    girder_note = solver_feedback.girder_note(obj_scnt_calc_girder is not None,
+                                                              self._new_buckling_method.get())
+                    if girder_note:
+                        for part in textwrap.wrap(girder_note, 105, subsequent_indent='  '):
+                            self._result_canvas.create_text(
+                                [x * 1, (y + (start_y + line_offset) * dy) * 1], text=part,
+                                font=self._text_size["Text 9 bold"], anchor='nw', fill='darkorange3')
+                            line_offset += 1
 
                     # -------------------------------------------------------------------------
                     # Built-in semi-analytical replacement result
@@ -8370,12 +8434,20 @@ class Application():
                                 buckling_uf_txt = 'invalid/unsupported'
                                 ultimate_uf_txt = 'invalid/unsupported'
 
+                            semi_analytical_low = semi_analytical_is_valid and semi_analytical.get('low confidence')
+                            buckling_uf_txt, buckling_uf_color = solver_feedback.marked_uf(
+                                buckling_uf_txt, semi_analytical_colors.get('buckling', 'red'), semi_analytical_low,
+                                separator='  ')
+                            ultimate_uf_txt, ultimate_uf_color = solver_feedback.marked_uf(
+                                ultimate_uf_txt, semi_analytical_colors.get('ultimate', 'red'), semi_analytical_low,
+                                separator='  ')
+
                             self._result_canvas.create_text(
                                 [x * 1, (y + (start_y + line_offset) * dy) * 1],
                                 text='Buckling UF SemiAnalytical S3/U3: ' + buckling_uf_txt,
                                 font=self._text_size["Text 9 bold"],
                                 anchor='nw',
-                                fill=semi_analytical_colors.get('buckling', 'red'),
+                                fill=buckling_uf_color,
                             )
                             line_offset += 1
 
@@ -8384,7 +8456,7 @@ class Application():
                                 text='Ultimate UF SemiAnalytical S3/U3: ' + ultimate_uf_txt,
                                 font=self._text_size["Text 9 bold"],
                                 anchor='nw',
-                                fill=semi_analytical_colors.get('ultimate', 'red'),
+                                fill=ultimate_uf_color,
                             )
                             line_offset += 1
 
@@ -8409,6 +8481,13 @@ class Application():
                                 fill=self._color_text if semi_analytical_is_valid else 'red',
                             )
                             line_offset += 1
+                            for warning in solver_feedback.confidence_lines(
+                                    semi_analytical_low, semi_analytical.get('confidence_reasons', [])):
+                                for part in textwrap.wrap(warning, 105, subsequent_indent='  '):
+                                    self._result_canvas.create_text(
+                                        [x * 1, (y + (start_y + line_offset) * dy) * 1], text=part,
+                                        font=self._text_size["Text 9 bold"], anchor='nw', fill='darkorange3')
+                                    line_offset += 1
                             if semi_analytical_is_valid:
                                 controlling_limit = semi_analytical.get('controlling limit', '')
                                 critical_mode = semi_analytical.get('critical mode', '')
@@ -11770,6 +11849,7 @@ class Application():
                 'panel_length': self._new_panel_length_Lp.get(),
                 'fabrication_method_stiffener': self._new_buckling_fab_method_stf.get(),
                 'fabrication_method_girder': self._new_buckling_fab_method_girder.get(),
+                'torsional_buckling_beta': self._new_buckling_torsional_beta.get(),
             },
             structure_types=self._structure_types,
         )
@@ -11853,6 +11933,7 @@ class Application():
                 else self._new_buckling_fab_method_stf.get(),
                 'fabrication_method_girder': fab_girder if fab_girder is not None
                 else self._new_buckling_fab_method_girder.get(),
+                'torsional_buckling_beta': self._new_buckling_torsional_beta.get(),
             },
             structure_types=self._structure_types,
         ), overpressure
@@ -11919,6 +12000,7 @@ class Application():
                 'panel_length': self._new_panel_length_Lp.get(),
                 'fabrication_method_stiffener': self._new_buckling_fab_method_stf.get(),
                 'fabrication_method_girder': self._new_buckling_fab_method_girder.get(),
+                'torsional_buckling_beta': self._new_buckling_torsional_beta.get(),
             },
             structure_types=self._structure_types,
         )
@@ -12339,6 +12421,13 @@ class Application():
         '''
         self._prepare_new_structure_context(multi_return)
 
+        if multi_return is not None:
+            # An accepted optimiser result: the line gets that very panel. Nothing is read from the input fields
+            # and the stresses, already scaled by the optimiser, are not scaled again.
+            self._replace_active_line_with_optimized_structure(copy.deepcopy(multi_return[0]))
+            self._refresh_after_structure_change(suspend_recalc)
+            return
+
         if self._uses_visible_structure_inputs(pasted_structure, multi_return, toggle_multi, cylinder_return):
             if self._structure_input_is_missing():
                 self._show_missing_structure_input_warning()
@@ -12663,6 +12752,8 @@ class Application():
             self._new_buckling_girder_dist_bet_lat_supp.set(main_dict['girder distance between lateral support'][0])
             self._new_buckling_fab_method_stf.set(main_dict['fabrication method stiffener'][0])
             self._new_buckling_fab_method_girder.set(main_dict['fabrication method girder'][0])
+            if solver_feedback.BETA_SUPPORTED:
+                self._new_buckling_torsional_beta.set(main_dict.get(solver_feedback.BETA_KEY, ['1.0'])[0])
             self._new_pressure_side.set(main_dict['pressure side'][0])
             self._new_panel_length_Lp.set(main_dict['panel length, Lp'][0])
             self._new_calculation_domain.set(main_dict['calculation domain'][0])
@@ -13690,6 +13781,18 @@ class Application():
         self._apply_open_project_tanks(open_transfer)
         self._apply_open_project_canvas_scale()
         self._finalize_open_project(open_transfer, target.path)
+        self._warn_unsupported_project_settings(target.path)
+
+    def _warn_unsupported_project_settings(self, path):
+        if solver_feedback.BETA_SUPPORTED:
+            return
+        try:
+            with open(path, encoding='utf-8') as project_file:
+                stored = '"%s"' % solver_feedback.BETA_KEY in project_file.read()
+        except (OSError, UnicodeError):
+            return
+        if stored:
+            tk.messagebox.showwarning('Torsional buckling beta', solver_feedback.BETA_UNSUPPORTED_REASON)
 
     def restore_previous(self):
         target = project_application.ProjectFileDialogService.restore_target(self._root_dir)
@@ -14123,6 +14226,8 @@ class Application():
         :param returned_structure:
         :return:
         '''
+        if not returned_object or returned_object[0] is None:
+            return  # no result: nothing changes
         self.save_no_dialogue(backup=True)  # keeping a backup
 
         simplified_replacement = self._prepare_simplified_optimizer_replacement()
@@ -14147,12 +14252,20 @@ class Application():
         :param returned_structure:
         :return:
         '''
-
+        if not returned_object or returned_object[0] is None:
+            return  # no result: nothing changes
         self._prepare_simplified_optimizer_replacement()
-        self.new_structure(cylinder_return=returned_object[0])
+        self._accept_optimised_cylinder(returned_object[0])
 
         if not self._refresh_simplified_optimizer_replacement():
             self.update_frame()
+
+    def _accept_optimised_cylinder(self, cylinder):
+        """The line gets the cylinder the optimiser accepted; its flat plate inputs are not touched."""
+        self.save_no_dialogue(backup=True)  # keeping a backup
+        project_services.LineStructureService(self._line_to_struc).set_cylinder(self._active_line,
+                                                                              copy.deepcopy(cylinder))
+        self._refresh_after_structure_change(False)
 
     def on_close_opt_multiple_window(self, returned_objects):
         '''

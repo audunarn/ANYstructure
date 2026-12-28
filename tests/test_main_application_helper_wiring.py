@@ -802,7 +802,7 @@ def test_single_line_optimizer_return_refreshes_hidden_line():
     assert "else:\n            self.new_structure(multi_return=returned_object[0:2])" in flat_close
     assert "if not self._refresh_simplified_optimizer_replacement():" in flat_close
     assert "self._prepare_simplified_optimizer_replacement()" in cylinder_close
-    assert "self.new_structure(cylinder_return=returned_object[0])" in cylinder_close
+    assert "self._accept_optimised_cylinder(returned_object[0])" in cylinder_close
     assert "if not self._refresh_simplified_optimizer_replacement():" in cylinder_close
 
 

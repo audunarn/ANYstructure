@@ -1,0 +1,336 @@
+"""What the installed ANYbuckling can do, and how ANYstructure shows the confidence of its usage factors.
+
+Nothing here changes a usage factor or a pass/fail decision.
+"""
+import functools
+import gc
+import math
+import threading
+
+import anybuckling.helpers as _helpers
+
+try:
+    from anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
+except ModuleNotFoundError:
+    from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
+
+# -- beta in the torsional buckling strength of stiffeners, DNV-RP-C201 sec. 7.5.2 ----------------------------------
+BETA_KEY = 'torsional buckling beta'
+BETA_SUPPORTED = hasattr(_helpers, 'TORSIONAL_BUCKLING_BETA')
+# An ANYbuckling without the choice always calculates with eq. (7.35).
+_STOCKY = 'eq. 7.35 (stocky plates)'
+BETA_CHOICES = tuple(getattr(_helpers, 'TORSIONAL_BUCKLING_BETA', (_STOCKY,)))
+BETA_DEFAULT = '1.0' if BETA_SUPPORTED else _STOCKY
+BETA_UNSUPPORTED_REASON = ('The installed ANYbuckling has no choice of torsional beta and always calculates with '
+                           'eq. 7.35. A newer ANYbuckling is needed; a choice saved in a project is not kept.')
+
+
+def beta_used_text(buckling_results):
+    """The beta a prescriptive result was calculated with."""
+    local = buckling_results.get('Local buckling')
+    used = local.get('Torsional buckling beta') if isinstance(local, dict) else None
+    if used is not None:
+        return str(used)
+    return 'not reported' if BETA_SUPPORTED else 'eq. 7.35 (fixed by the installed ANYbuckling)'
+
+
+def with_own_beta(shared_main_dict, own_main_dict):
+    """The settings of another line with this line's own torsional beta."""
+    main_dict = dict(shared_main_dict)
+    main_dict[BETA_KEY] = list(own_main_dict.get(BETA_KEY, ['1.0', '']))
+    return main_dict
+
+
+# -- prescriptive RP-C201 usage factors -----------------------------------------------------------------------------
+_PRESCRIPTIVE_USAGE = {
+    'Plate': ('Plate buckling',),
+    'Stiffener': ('Overpressure plate side', 'Overpressure stiffener side', 'Resistance between stiffeners',
+                  'Shear capacity'),
+    'Girder': ('Overpressure plate side', 'Overpressure girder side', 'Shear capacity'),
+}
+# The plate yield check at a sniped stiffener end (ANYbuckling 'Sniped end plate yield'). True: it counts as a usage
+# factor in the report, window, FE and optimiser. False: it is only shown in the result view.
+SNIPED_END_YIELD_GOVERNS = True
+_SNIPED = ('Local buckling', 'Sniped end plate yield')
+# Dimensions in mm and texts, not usage factors.
+_NOT_USAGE = {('Local buckling', 'Stiffener'), ('Local buckling', 'Girder'),
+              ('Local buckling', 'Torsional buckling beta'), _SNIPED}
+
+
+def _holds_a_number(value):
+    if isinstance(value, dict):
+        return any(map(_holds_a_number, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(_holds_a_number, value))
+    return not isinstance(value, (str, bool, type(None)))
+
+
+def checked_prescriptive(buckling):
+    """
+    A prescriptive result in which every usage factor that is expected but missing, None, NaN or -infinity is
+    +infinity: it fails, is shown as such and hides no other value. Every consumer reads the factors through this.
+    """
+    checked = dict(buckling)
+    for group, names in _PRESCRIPTIVE_USAGE.items():
+        entries = checked.get(group)
+        entries = dict(entries) if isinstance(entries, dict) else {}
+        # Without a girder ANYbuckling gives zeros; a group of only zeros is not an incomplete one.
+        if group == 'Girder' and entries and all(value == 0 for value in entries.values()):
+            names = ()
+        checked[group] = {**entries, **{name: usage(entries.get(name)) for name in names}}
+    local = checked.get(_SNIPED[0])
+    if isinstance(local, dict) and _SNIPED[1] in local:  # only there with a sniped end
+        checked[_SNIPED[0]] = {**local, _SNIPED[1]: usage(local[_SNIPED[1]])}
+    return checked
+
+
+def is_prescriptive(result):
+    """True for a prescriptive RP-C201 result, also an incomplete one."""
+    return _SNIPED[0] in result or any(
+        isinstance(result.get(group), dict) and set(names) & set(result[group])
+        for group, names in _PRESCRIPTIVE_USAGE.items())
+
+
+def prescriptive_usage_factors(buckling):
+    """[((group, name), usage factor)] of a prescriptive result. An unknown numeric entry raises ValueError.
+
+    Without any of the groups of usage factors there is no result and the list is empty.
+    """
+    if any(group in buckling for group in _PRESCRIPTIVE_USAGE):
+        buckling = checked_prescriptive(buckling)
+    factors = []
+    for group, entries in buckling.items():
+        if not isinstance(entries, dict):
+            if group == 'Local buckling' and entries == 0:  # optimising runs
+                continue
+            entries = {'': entries}
+        for name, value in entries.items():
+            governing_sniped = SNIPED_END_YIELD_GOVERNS and (group, name) == _SNIPED
+            if name in _PRESCRIPTIVE_USAGE.get(group, ()) or governing_sniped:
+                factors.append(((group, name), usage(value)))
+            elif (group, name) not in _NOT_USAGE and _holds_a_number(value):
+                raise ValueError(f"Unknown entry '{group}' / '{name}' in the buckling result: not known whether it "
+                                 "is a usage factor.")
+    return factors
+
+
+def solver_has_design_yield(solver):
+    """True when the solver's optimisation vectors already are the fy / gamma_M check under pressure."""
+    return hasattr(solver, '_design_yield_usage')
+
+
+# -- confidence of the semi-analytical usage factors ----------------------------------------------------------------
+WIDER_THAN_LONG = 'stiffened-panel-wider-than-long:first-yield-may-be-far-unconservative'
+_PLAIN = {
+    WIDER_THAN_LONG:
+        'Panel is wider than long (span shorter than stiffener spacing): the real usage factor can be MUCH HIGHER '
+        'than shown. Found so far: about 1 % at length/spacing 0.5, 3 to 6 % at 0.4, 10 to 32 % at 0.2.',
+    'very-slender-plate:first-yield-up-to-3-percent-unconservative-at-usage-factors-up-to-2':
+        'Very slender plate: the usage factor can be up to 3 % too low (for usage factors up to 2).',
+    'pressure-above-measured-range:first-yield-accuracy-not-verified':
+        'Lateral pressure above the range the method has been checked for: accuracy not verified.',
+    'ultimate-capped-at-global-column-elastic-factor':
+        'The ultimate capacity is limited to the elastic global column buckling load.',
+    'ultimate-close-to-global-column-elastic-factor':
+        'The ultimate capacity is close to the elastic global column buckling load.',
+    'continuation-lost-stability': 'The load path lost stability during the calculation.',
+    'usage-order:ultimate-exceeds-buckling':
+        'The ultimate usage factor is above the buckling usage factor, which should not happen.',
+    'mode-convergence:non-valid-refined-basis': 'The check with a finer solution basis did not give a result.',
+    'mode-convergence:unavailable': 'The effect of a finer solution basis is unknown.',
+    'axial-stress-envelope:unequal-ends':
+        'Unequal axial end stresses: both ends are solved and the larger usage factor is shown.',
+    'aspect ratio': 'Panel length / width is outside the covered range.',
+    'slenderness': 'Plate slenderness is outside the covered range.',
+    'web-flange-ratio': 'Stiffener web or flange proportions are outside the covered range.',
+}
+_END_LABELS = ('compression-end', 'tension-end', 'more-compressed-end', 'less-compressed-end', 'single')
+_DRIFT = 'mode-convergence:max-drift='
+# True for every panel in ANYstructure, which never runs that check; shown, it would hide the real reason.
+_NOT_SHOWN = 'mode-convergence:not-run'
+
+
+def _code(reason):
+    """The reason without the labels the solver puts in front of it."""
+    text = str(reason)
+    for label in _END_LABELS + ('downgrade', 'domain'):
+        if text.startswith(label + ':'):
+            text = text[len(label) + 1:]
+    return text
+
+
+def plain_reason(reason):
+    """The reason in plain words. An unknown reason is returned as it is."""
+    code = _code(reason)
+    if code.startswith(_DRIFT):
+        try:
+            drift = float(code[len(_DRIFT):])
+        except ValueError:
+            return str(reason)
+        return f'With a finer solution basis the result changes by up to {100 * drift:.3g} %.'
+    return _PLAIN.get(code, str(reason))
+
+
+def plain_reasons(reasons):
+    """Plain texts without repeats, the panel-wider-than-long warning first."""
+    shown = [reason for reason in reasons if _code(reason) != _NOT_SHOWN]
+    ordered = sorted(shown, key=lambda reason: _code(reason) != WIDER_THAN_LONG)
+    return list(dict.fromkeys(plain_reason(reason) for reason in ordered))
+
+
+def confidence_lines(low, reasons, prefix=''):
+    """Lines to show next to a usage factor; none unless the confidence is low."""
+    if not low:
+        return []
+    texts = plain_reasons(reasons) or ['The solver gave no reason.']
+    return [f'{prefix}LOW CONFIDENCE in the SemiAnalytical usage factor:'] + ['- ' + text for text in texts]
+
+
+def shown_color(color, low):
+    """A low-confidence pass must not look like an ordinary pass. Stored colours and decisions are not changed."""
+    return 'orange' if low and color == 'green' else color
+
+
+def marked_uf(text, color, low, uf=None, separator=' '):
+    """(label, colour) of a shown usage factor: every label and colour of a SemiAnalytical result goes through here.
+
+    Without uf, the colour 'green' tells that the factor passes.
+    """
+    if not low:
+        return text, color
+    passes = color == 'green' if uf is None else uf <= 1
+    return text + separator + 'LOW CONFIDENCE', 'orange' if passes else color
+
+
+def combine_confidence(solves):
+    """(low, reasons) of several solver result dictionaries: low if any of them is."""
+    low = [solved for solved in solves if solved.get('confidence') == 'low']
+    return bool(low), list(dict.fromkeys(reason for solved in low for reason in solved.get('confidence_reasons') or []))
+
+
+def panel_low_confidence(solver, structure, lat_press):
+    """(low, reasons) of one AllStructure, lat_press in kPa. With pressure also the fy / gamma_M solve counts."""
+    try:
+        solves = [solver.solve_anystructure_panel(structure, lat_press)]
+        material_factor = float(structure.Plate.mat_factor)
+        if material_factor != 1 and has_lateral_pressure(structure, lat_press):
+            solves.append(solver.solve_anystructure_panel(
+                with_design_yield(structure, material_factor), lat_press))
+    except Exception as err:
+        return True, [f'The confidence could not be determined: {err}']
+    return combine_confidence(solves)
+
+
+def optimised_panels_text(solver, panels):
+    """Warning text for [(name, structure, lat_press in kPa or None)]; empty if none has low confidence."""
+    lines = []
+    for name, structure, lat_press in panels:
+        if lat_press is None:
+            lines.append(f'{name}Confidence not checked: the design pressure of this panel is not stored.')
+            continue
+        lines += confidence_lines(*panel_low_confidence(solver, structure, lat_press), prefix=name)
+    return '\n'.join(lines)
+
+
+def not_checked_lines(panels):
+    """Warning lines for [(name, chosen structure)]: the chosen checks that the optimiser did not run."""
+    return [name + text for name, structure in panels for _, text in getattr(structure, 'not_checked', ())]
+
+
+def girder_note(structure_has_girder, method):
+    """Warning that the girder itself is not covered by the chosen method; None if it is, or there is no girder."""
+    if structure_has_girder and str(method).startswith(('SemiAnalytical', 'ML-')):
+        return f'Girder NOT checked: {method} does not cover girders. DNV-RP-C201 - prescriptive covers it.'
+    return None
+
+
+def return_changes(accepted, line, pressure=None, line_pressure=None):
+    """Warning lines on what returning an accepted panel to its line changes, or does not change.
+
+    The pressures are in MPa: the one of the accepted panel and the one of the line's loads.
+    """
+    lines = []
+    if accepted.Plate.mat_factor != line.Plate.mat_factor:
+        lines.append(f'Return changes the material factor of the line from {line.Plate.mat_factor:g} to '
+                     f'{accepted.Plate.mat_factor:g}.')
+    if pressure is not None and not math.isclose(pressure, line_pressure, rel_tol=1e-9, abs_tol=1e-12):
+        lines.append(f'Optimised for {pressure * 1000:g} kPa. Return does not change the loads: the line has '
+                     f'{line_pressure * 1000:g} kPa.')
+    return lines
+
+
+def run_in_background(widget, work, done, poll_ms=100):
+    """Run work() in a thread and give its result to done() in the GUI thread of widget."""
+    outcome = []
+
+    def target():
+        try:
+            outcome.append(work())
+        except BaseException as err:  # also SystemExit and the like: the window must say so
+            outcome.append(f'The confidence of the result could not be checked: {type(err).__name__}: {err}')
+
+    gc.collect()  # so that dead Tk objects are not finalised in the worker thread
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+
+    def poll():
+        if thread.is_alive():
+            widget.after(poll_ms, poll)
+        else:
+            done(outcome[0])
+
+    widget.after(poll_ms, poll)
+    return thread
+
+
+def show_optimised_confidence(window, solver, panels, not_checked='', **place):
+    """Show next to an optimisation result which of the chosen panels have a low-confidence usage factor.
+
+    not_checked is a text on checks that were not run; it is shown at once and stays.
+    window is the optimiser window; place are the arguments of the label's place(). The panels are solved in a
+    background thread. A new call, also with no panels, replaces what an earlier one shows.
+    """
+    import tkinter as tk
+    label = getattr(window, '_confidence_label', None)
+    if label is None:
+        label = window._confidence_label = tk.Label(window._frame, justify=tk.LEFT, anchor='w', wraplength=760,
+                                                    font='Verdana 9 bold', fg='darkorange3', bg='lightyellow')
+    token = window._confidence_token = getattr(window, '_confidence_token', 0) + 1
+    label.place_forget()
+    if not panels and not not_checked:
+        return None
+
+    def show(text):
+        if token != window._confidence_token:
+            return
+        text = '\n'.join(part for part in (not_checked, text) if part)
+        label.config(text=text)
+        if text:
+            label.place(**place)
+            label.lift()
+        else:
+            label.place_forget()
+
+    if not panels:
+        show('')
+        return None
+    show('Checking the confidence of the chosen panel(s) ...')
+    return run_in_background(window._frame, lambda: optimised_panels_text(solver, panels), show)
+
+
+def errors_shown(title):
+    """
+    For the buttons of the optimiser windows: an error, also one raised in a worker process, is shown to the user.
+    Tk would only print it, which is not visible without a console.
+    """
+    def decorate(method):
+        @functools.wraps(method)
+        def run(*args, **kwargs):
+            try:
+                return method(*args, **kwargs)
+            except Exception as err:
+                from tkinter import messagebox
+                messagebox.showerror(title=title, message=f'{type(err).__name__}: {err}')
+                raise
+        return run
+    return decorate

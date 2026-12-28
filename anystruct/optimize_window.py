@@ -2,13 +2,14 @@
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
-import time, os, datetime
+import copy, time, os, datetime
 from tkinter import messagebox
 from tkinter import ttk
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import cpu_count
 
 try:
+    from anystruct import solver_feedback
     from anystruct.calc_structure import CalcScantlings, AllStructure
     import anystruct.example_data as test
     import anystruct.example_data as ex
@@ -17,6 +18,7 @@ try:
     import anystruct.ml_models as ml_models
     import anystruct.optimize as op
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     from ANYstructure.anystruct.calc_structure import CalcScantlings, AllStructure
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.example_data as ex
@@ -47,14 +49,15 @@ class CreateOptimizeWindow():
             self._slamming_pressure = test.get_slamming_pressure()
             self._root_dir = os.path.dirname(os.path.abspath(__file__))
             image_dir = self._root_dir + '\\images\\'
-            self._initial_calc_obj.lat_press = self._lateral_pressure / 1000
+            self._initial_calc_obj.lat_press = self._lateral_pressure  # MPa
             self._ML_buckling = ml_models.load_buckling_models((self._root_dir,))
             self._ML_classes = ml_models.default_ml_class_messages()
         else:
             self.app = app
 
             active_bundle = app._line_to_struc[app._active_line]
-            self._initial_calc_obj = line_structure.structure(active_bundle)
+            # A copy: the model changes only when the result is accepted.
+            self._initial_calc_obj = copy.deepcopy(line_structure.structure(active_bundle))
             self._fatigue_object = line_structure.fatigue(active_bundle)
             try:
                 self._fatigue_pressure = app.get_fatigue_pressures(app._active_line,
@@ -484,7 +487,7 @@ class CreateOptimizeWindow():
 
         tk.Label(self._frame, text='Applied pressure ', font='Verdana 9 bold') \
             .place(x=start_x + dx * 5, y=start_y + 15.5 * dy)
-        tk.Label(self._frame, text='kPa', font='Verdana 9') \
+        tk.Label(self._frame, text='MPa', font='Verdana 9') \
             .place(x=start_x + dx * 9, y=start_y + 15.5 * dy)
         tk.Label(self._frame, text='Plate or stiffener side (p/s): ', font='Verdana 9 bold') \
             .place(x=start_x + dx * 5, y=start_y + 19.5 * dy)
@@ -846,19 +849,21 @@ class CreateOptimizeWindow():
         tk.Label(self._frame, text='Check for buckling (ML-Numeric)') \
             .place(x=constraint_x, y=constraint_y + 10 * constraint_dy)
 
-        tk.Checkbutton(self._frame, variable=self._new_check_sec_mod) \
+        # A plate without stiffener has none of these checks: they cannot be chosen.
+        stiffener_state = tk.DISABLED if self._is_unstiffened_plate else tk.NORMAL
+        tk.Checkbutton(self._frame, variable=self._new_check_sec_mod, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 0 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_min_pl_thk) \
             .place(x=constraint_chk_x, y=constraint_y + 1 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_shear_area) \
+        tk.Checkbutton(self._frame, variable=self._new_check_shear_area, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 2 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_buckling) \
             .place(x=constraint_chk_x, y=constraint_y + 3 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_fatigue) \
             .place(x=constraint_chk_x, y=constraint_y + 4 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_slamming) \
+        tk.Checkbutton(self._frame, variable=self._new_check_slamming, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 5 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_local_buckling) \
+        tk.Checkbutton(self._frame, variable=self._new_check_local_buckling, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 6 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_use_weight_filter) \
             .place(x=constraint_chk_x, y=constraint_y + 7 * constraint_dy - 4)
@@ -1113,10 +1118,16 @@ class CreateOptimizeWindow():
             RP-C201, SemiAnalytical S3/U3, or ML-Numeric.
         '''
         if getattr(self, '_has_girder', False):
+            switched_off = self._new_check_buckling_semi_analytical.get() or self._new_check_buckling_ml_numeric.get()
             if self._new_check_buckling_semi_analytical.get():
                 self._new_check_buckling_semi_analytical.set(False)
             if self._new_check_buckling_ml_numeric.get():
                 self._new_check_buckling_ml_numeric.set(False)
+            if switched_off:
+                tk.messagebox.showwarning(
+                    title='Girder panel',
+                    message='SemiAnalytical and ML-Numeric do not cover girder panels and are switched off. '
+                            'Use DNV-RP-C201 - prescriptive, which covers girders.')
             return
 
         selected = [
@@ -1235,7 +1246,10 @@ class CreateOptimizeWindow():
                  self._fatigue_pressure['p_int']['part']))
 
     def _prepare_structure_for_optimization(self):
-        self._initial_calc_obj.Plate.set_span(self._new_span.get())
+        span = self._new_span.get()
+        for part in (self._initial_calc_obj.Plate, self._initial_calc_obj.Stiffener, self._initial_calc_obj.Girder):
+            if part is not None:  # SemiAnalytical and ML build their candidates from each part
+                part.set_span(span)
         selected_mat_fac = self._get_material_factor_for_optimization()
         self._initial_calc_obj.Plate.mat_factor = selected_mat_fac
         if self._initial_calc_obj.Stiffener is not None:
@@ -1303,6 +1317,7 @@ class CreateOptimizeWindow():
         tk.Button(cost_window, text='Cancel', command=cost_window.destroy, bg='white') \
             .place(x=220, y=110, width=90)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
         self.cost_study_button.config(state=tk.DISABLED)
@@ -1310,6 +1325,7 @@ class CreateOptimizeWindow():
         self._opt_actual_running_time.update()
         t_start = time.time()
         self._opt_results, self._opt_runned = (), False
+        solver_feedback.show_optimised_confidence(self, op.semi_analytical, [])
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
                                self._new_maxiter.get(), self._new_minstep.get(), self._new_minfunc.get())
@@ -1354,7 +1370,7 @@ class CreateOptimizeWindow():
             + ' | ' + self._get_weld_metric_text() + ': ' + str(round(result_weld, 3))
             + ' ' + self._get_weld_metric_unit()
         )
-        self._result_label.config(text=text)
+        self._result_label.config(text='\n'.join([text] + self._return_notes()))
 
         self._new_opt_spacing.set(round(self._opt_results[0].Plate.get_s(), 5))
         self._new_opt_pl_thk.set(round(self._opt_results[0].Plate.get_pl_thk(), 5))
@@ -1364,6 +1380,7 @@ class CreateOptimizeWindow():
             self._new_opt_fl_w.set(round(self._opt_results[0].Stiffener.get_fl_w(), 5))
             self._new_opt_fl_thk.set(round(self._opt_results[0].Stiffener.get_fl_thk(), 5))
         self.draw_properties()
+        self._show_confidence()
         report = self._build_cost_study_report(
             cost_factors=cost_factors,
             result_x=result_x,
@@ -1399,6 +1416,8 @@ class CreateOptimizeWindow():
                 ('Algorithm', self._new_algorithm.get()),
                 (count_label, self._format_study_value(combinations, 0)),
                 ('Elapsed [s]', self._format_study_value(elapsed_seconds, 2)),
+                self._confidence_row(self._opt_results[0]),
+                *self._not_checked_rows(self._opt_results[0]),
             ],
             'geometry': [
                 ('Spacing [mm]', self._format_study_value(result_x[0] * 1000, 2)),
@@ -1413,7 +1432,7 @@ class CreateOptimizeWindow():
             'field_size': [
                 ('Panel field span used [m]', self._format_study_value(result_x[6], 3)),
                 ('Panel field length used [m]', self._format_study_value(result_x[7], 3)),
-                ('Design pressure used [kPa]', self._format_study_value(self._new_design_pressure.get(), 3)),
+                ('Design pressure used [kPa]', self._format_study_value(self._new_design_pressure.get() * 1000, 3)),
                 ('Pressure side used', self._new_pressure_side.get()),
             ],
         }
@@ -1498,6 +1517,7 @@ class CreateOptimizeWindow():
             pass
         return 'T'
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         function for button
@@ -1512,6 +1532,7 @@ class CreateOptimizeWindow():
         self._opt_actual_running_time.update()
         t_start = time.time()
         self._opt_results, self._opt_runned = (), False
+        solver_feedback.show_optimised_confidence(self, op.semi_analytical, [])
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
                                self._new_maxiter.get(), self._new_minstep.get(), self._new_minfunc.get())
@@ -1567,7 +1588,7 @@ class CreateOptimizeWindow():
                 except Exception:
                     pass
 
-            self._result_label.config(text=text)
+            self._result_label.config(text='\n'.join([text] + self._return_notes()))
 
             self._new_opt_spacing.set(round(self._opt_results[0].Plate.get_s(), 5))
             self._new_opt_pl_thk.set(round(self._opt_results[0].Plate.get_pl_thk(), 5))
@@ -1582,6 +1603,7 @@ class CreateOptimizeWindow():
                 self._new_opt_girder_fl_w.set(round(self._opt_results[0].Girder.get_fl_w(), 5))
                 self._new_opt_girder_fl_thk.set(round(self._opt_results[0].Girder.get_fl_thk(), 5))
             self.draw_properties()
+            self._show_confidence()
         else:
             messagebox.showinfo(title='Nothing found', message='No better alternatives found. Modify input.\n'
                                                                'There may be no alternative that is acceptable.\n')
@@ -1590,6 +1612,40 @@ class CreateOptimizeWindow():
         self.run_button.config(fg='yellow')
         self.run_button.config(text='RUN OPTIMIZATION')
         self.run_button.config(relief="raised")
+
+    def _return_notes(self):
+        '''What the user must know before the result is returned to the line.'''
+        app = getattr(self, 'app', None)
+        if app is None:
+            return []
+        return solver_feedback.return_changes(
+            self._opt_results[0], line_structure.structure(app._line_to_struc[app._active_line]),
+            pressure=self._new_design_pressure.get(), line_pressure=self._lateral_pressure)
+
+    def _not_checked_rows(self, structure):
+        '''Rows for the study reports on chosen checks that were not run.'''
+        lines = solver_feedback.not_checked_lines([('', structure)])
+        return [('WARNING', ' '.join(lines))] if lines else []
+
+    def _confidence_row(self, structure):
+        '''(name, text) on the confidence of the buckling usage factor, for the study reports.'''
+        if not self._new_check_buckling_semi_analytical.get():
+            return 'Buckling confidence', 'SemiAnalytical not used'
+        # The optimiser windows hold the pressure in MPa.
+        lines = solver_feedback.confidence_lines(*solver_feedback.panel_low_confidence(
+            op.semi_analytical, copy.deepcopy(structure), self._new_design_pressure.get() * 1000))
+        return 'Buckling confidence', ' '.join(lines) if lines else 'not low'
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panel, next to the result.'''
+        panels, not_checked = [], ''
+        if self._opt_results and self._opt_results[0] is not None:
+            not_checked = '\n'.join(solver_feedback.not_checked_lines([('', self._opt_results[0])]))
+            if self._new_check_buckling_semi_analytical.get():
+                # The optimiser windows hold the pressure in MPa.
+                panels = [('', copy.deepcopy(self._opt_results[0]), self._new_design_pressure.get() * 1000)]
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}), in_=self._result_label, relx=0, rely=1.0, anchor='nw', width=780)
 
     def _get_weld_study_bias_values(self):
         try:
@@ -1655,7 +1711,12 @@ class CreateOptimizeWindow():
         row['web_thk'] = result_x[3] * 1000
         row['fl_w'] = result_x[4] * 1000
         row['fl_thk'] = result_x[5] * 1000
-        row['status'] = 'OK'
+        confidence = self._confidence_row(structure_obj)[1]
+        row['status'] = 'OK, LOW CONFIDENCE' if confidence.startswith('LOW CONFIDENCE') else 'OK'
+        not_checked = [check for check, _ in getattr(structure_obj, 'not_checked', ())]
+        if not_checked:
+            row['status'] += ', NOT checked: ' + ', '.join(not_checked)
+        row['confidence'] = confidence
         return row
 
     def _format_study_value(self, value, decimals=3):
@@ -1703,6 +1764,8 @@ class CreateOptimizeWindow():
         for column in columns:
             tree.heading(column, text=headings[column])
             tree.column(column, width=95 if column not in ('status', 'weight', 'weld') else 115, anchor=tk.CENTER)
+        if any('NOT checked' in row['status'] for row in rows):
+            tree.column('status', width=320)
 
         for row in rows:
             tree.insert(
@@ -1733,7 +1796,7 @@ class CreateOptimizeWindow():
             from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
             from matplotlib.figure import Figure
 
-            plot_rows = [row for row in rows if row['status'] == 'OK']
+            plot_rows = [row for row in rows if row['status'] == 'OK' or row['status'].startswith('OK, NOT checked')]
             if len(plot_rows) == 0:
                 return
 
@@ -1763,6 +1826,7 @@ class CreateOptimizeWindow():
                 fg='red',
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
@@ -2184,6 +2248,10 @@ class CreateOptimizeWindow():
 
         if __name__ == '__main__':
             self._frame.destroy()
+            return
+
+        if not self._opt_results or self._opt_results[0] is None:
+            messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
 
         try:

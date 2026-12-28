@@ -4,11 +4,14 @@ from _tkinter import TclError
 from tkinter.ttk import Progressbar
 from tkinter import messagebox
 from tkinter.filedialog import askopenfilenames
-from multiprocessing import Pool, cpu_count
+from multiprocessing import Pool, cpu_count, current_process
+import copy
 import os
+import types
 import numpy as np
 
 try:
+    from anystruct import solver_feedback
     import anystruct.main_application
     import anystruct.optimize as op
     import anystruct.example_data as test
@@ -19,6 +22,7 @@ try:
     from anystruct.helper import *
     import anystruct.optimize as opt
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     import ANYstructure.anystruct.main_application
     import ANYstructure.anystruct.optimize as op
     import ANYstructure.anystruct.example_data as test
@@ -28,6 +32,17 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     from ANYstructure.anystruct.helper import *
     import ANYstructure.anystruct.optimize as opt
+
+
+def _drawable(structure):
+    """An unstiffened plate, for the drawing: a stiffener without dimensions."""
+    if structure is None or structure.Stiffener is not None:
+        return structure
+    plate = structure.Plate
+    stiffener = types.SimpleNamespace(
+        get_web_h=lambda: 0.0, get_web_thk=lambda: 0.0, get_fl_w=lambda: 0.0, get_fl_thk=lambda: 0.0,
+        get_pl_thk=plate.get_pl_thk, get_stiffener_type=lambda: 'T', span=plate.span, girder_lg=plate.girder_lg)
+    return types.SimpleNamespace(Plate=plate, Stiffener=stiffener)
 
 
 def helper_harmonizer_multi(iterator):
@@ -65,9 +80,9 @@ def helper_harmonizer_multi(iterator):
         fdwn = iterator['info'][slave_line]['fdwn']
 
         if iterator['info']['keep spacing']:
-            x = [chk_calc_obj.get_s()] + master_x[1:] + [chk_calc_obj.span, chk_calc_obj.girder_lg]
+            x = [chk_calc_obj.Plate.get_s()] + master_x[1:] + [chk_calc_obj.Plate.span, chk_calc_obj.Plate.girder_lg]
         else:
-            x = master_x + [chk_calc_obj.span, chk_calc_obj.girder_lg]
+            x = master_x + [chk_calc_obj.Plate.span, chk_calc_obj.Plate.girder_lg]
 
         chk_any = op.any_constraints_all(
             x=x,
@@ -789,7 +804,7 @@ class CreateOptimizeMultipleWindow():
 
     def get_pressure_input(self, line):
         if __name__ == '__main__':
-            lateral_press = self._normal_pressure
+            lateral_press = self._normal_pressure / 1000  # kPa to MPa
             fat_press = self._fatigue_pressure
             slamming_pressure = self._slamming_pressure
             fat_obj = self._fatigue_object
@@ -821,6 +836,7 @@ class CreateOptimizeMultipleWindow():
         return {'lateral pressure': lateral_press, 'fatigue pressure': fat_press,
                 'slamming pressure': slamming_pressure, 'fatigue object': fat_obj}
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         Function when pressing the optimization botton inside this window.
@@ -852,11 +868,11 @@ class CreateOptimizeMultipleWindow():
         selected_mat_fac = self._get_selected_material_factor()
 
         for line in self._active_lines:
-            init_obj = self._line_structure(line)
+            init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
-                lateral_press = 200  # for testing
+                lateral_press = 0.2  # MPa, for testing
                 fat_obj = test.get_fatigue_object()
                 fat_press = test.get_fatigue_pressures()
                 slamming_pressure = test.get_slamming_pressure()
@@ -923,12 +939,35 @@ class CreateOptimizeMultipleWindow():
         self.progress_bar.stop()
         self.run_button.config(bg='green')
         self.draw_properties()
+        self._show_confidence()
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panels, next to the run button.'''
+        panels, checked = [], []
+        for line, result in self._opt_results.items():
+            chosen = None if result is None else result[0]
+            chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+            if chosen is None:
+                continue
+            checked.append((f'{line}: ', chosen))
+            if self._new_check_semi_analytical_buckling.get():
+                # The optimiser windows hold the pressure in MPa.
+                panels.append((f'{line}: ', copy.deepcopy(chosen),
+                               self.get_pressure_input(line)['lateral pressure'] * 1000))
+        changes = []
+        if getattr(self, 'app', None) is not None:
+            changes = [name + text for name, chosen in checked for text in solver_feedback.return_changes(
+                chosen, self._line_structure(name[:-2]))]
+        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked) + changes)
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}),
+            x=1120, y=195, width=620)
 
     def opt_harmonizer_historic(self):
         # getting all acceptable solutions.
         all_ok_checks = []
         for line, data in self._opt_results.items():
-            for fail_ok in data[4]:
+            for fail_ok in data[-1]:  # successful results have 4 fields, refused ones 5
                 if fail_ok[0] == True:
                     # try:
                     #     [round(val, 10) for val in fail_ok[2]]
@@ -955,7 +994,9 @@ class CreateOptimizeMultipleWindow():
                                          'fatigue pressure': input_pressures['fatigue pressure'],
                                          'fatigue object': input_pressures['fatigue object'],
                                          'slamming pressure': input_pressures['slamming pressure'],
-                                         'chk_calc_obj': self._opt_results[slave_line][0],
+                                         # As in the optimisation: candidates are scaled from the line's own panel.
+                                         'chk_calc_obj': op.copy_with_material_factor(
+                                             self._line_structure(slave_line), selected_mat_fac),
                                          'SemiAnalytical': [float('inf'), float('inf'), 0, 0.87],
                                          'ML-Numeric': [float('inf'), float('inf'), 0],
                                          'fup': self._new_fup.get(), 'fdwn': self._new_fdwn.get()}
@@ -967,7 +1008,9 @@ class CreateOptimizeMultipleWindow():
         iter_run_info['weld metric'] = self._get_weld_metric_for_optimization()
 
         for x_check in all_ok_checks:
-            iterator.append({'x': x_check, 'info': iter_run_info})
+            # Each candidate has its own result slots; they used to be shared, so the last one counted for all.
+            info = dict(iter_run_info, **{line: dict(iter_run_info[line]) for line in iter_run_info['lines']})
+            iterator.append({'x': x_check, 'info': info})
 
         if to_check[7] or to_check[9]:
             # Do SemiAnalytical or ML-Numeric checks for harmonized candidates
@@ -993,7 +1036,7 @@ class CreateOptimizeMultipleWindow():
                     fdwn = self._new_fdwn.get()
                     fup = self._new_fup.get()
 
-                    calc_object_stf = op.create_new_calc_obj(
+                    calc_object_stf = None if chk_calc_obj.Stiffener is None else op.create_new_calc_obj(
                         chk_calc_obj.Stiffener,
                         x,
                         None if fat_obj is None else fat_obj.get_fatigue_properties(),
@@ -1019,7 +1062,7 @@ class CreateOptimizeMultipleWindow():
                     calc_object[0].lat_press = lateral_press
 
                     to_run_owner.append((x_and_info, slave_line))
-                    to_run.append((calc_object, x, lateral_press))
+                    to_run.append((calc_object, x, lateral_press * 1000))  # the predictors take kPa
 
             if to_check[7]:
                 sort_again = self._predict_semi_analytical_for_to_run(to_run)
@@ -1033,9 +1076,13 @@ class CreateOptimizeMultipleWindow():
 
         # END ML calc
 
-        processes = max(cpu_count() - 1, 1)
-        with Pool(processes) as my_process:
-            res_pre = my_process.map(helper_harmonizer_multi, iterator)
+        chosen = getattr(self, '_new_processes', None)
+        processes = op._pool_processes(None if chosen is None else chosen.get(), len(iterator))
+        if processes == 1:
+            res_pre = [helper_harmonizer_multi(item) for item in iterator]
+        else:
+            with Pool(processes) as my_process:
+                res_pre = my_process.map(helper_harmonizer_multi, iterator)
 
         after_multirun_check_ok = list()
         for res in res_pre:
@@ -1068,22 +1115,24 @@ class CreateOptimizeMultipleWindow():
 
         if lowest_objective != float('inf'):
             for line in self._opt_results.keys():
-                line_structure_obj = self._line_structure(line)
-                if self._keep_spacing:
+                line_structure_obj = op.copy_with_material_factor(self._line_structure(line), selected_mat_fac)
+                if self._keep_spacing.get():
                     this_x = [line_structure_obj.Plate.get_s()] + list(lowest_x)[1:] + \
                              [line_structure_obj.Plate.span, line_structure_obj.Plate.girder_lg]
                 else:
                     this_x = list(lowest_x) + [line_structure_obj.Plate.span,
                                                line_structure_obj.Plate.girder_lg]
 
-                calc_object_stf = op.create_new_calc_obj(line_structure_obj.Plate, this_x,
-                                                         fat_obj.get_fatigue_properties(), fdwn=fdwn, fup=fup)
-                calc_object_pl = op.create_new_calc_obj(line_structure_obj.Stiffener, this_x,
-                                                        fat_obj.get_fatigue_properties(), fdwn=fdwn, fup=fup)
-                self._opt_results[line][0] = [
-                    calc.AllStructure(Plate=calc_object_pl[0], Stiffener=calc_object_stf[0], Girder=None,
-                                      main_dict=chk_calc_obj.get_main_properties()['main dict']),
-                    calc_object_pl[1]]
+                # Built from the line's own structure, so each line keeps its own material, loads and settings.
+                line_fatigue = self._line_fatigue(line)
+                self._opt_results[line][0] = op.create_new_calc_obj(
+                    line_structure_obj, this_x,
+                    None if line_fatigue is None else line_fatigue.get_fatigue_properties(),
+                    fdwn=self._new_fdwn.get(), fup=self._new_fup.get())[0]
+                pressures = self.get_pressure_input(line)
+                self._opt_results[line][0].not_checked = op.unchecked_checks(
+                    line_structure_obj, to_check, line_fatigue, pressures['fatigue pressure'],
+                    pressures['slamming pressure'])
 
                 self._update_harmonized_fatigue_result(line, this_x)
             return True
@@ -1167,8 +1216,10 @@ class CreateOptimizeMultipleWindow():
                 calc_object_pl = op.create_new_calc_obj(line_structure_obj.Stiffener, harmonized_x)
                 self._opt_results[line][0] = [calc.AllStructure(Plate=calc_object_pl[0], Stiffener=calc_object_stf[0],
                                                                 Girder=None,
-                                                                main_dict=chk_calc_obj.get_main_properties()[
-                                                                    'main dict']),
+                                                                main_dict=solver_feedback.with_own_beta(
+                                                                    chk_calc_obj.get_main_properties()['main dict'],
+                                                                    line_structure_obj.get_main_properties()[
+                                                                        'main dict'])),
                                               calc_object_pl[1]]
 
                 self._update_harmonized_fatigue_result(line, harmonized_x)
@@ -1351,7 +1402,8 @@ class CreateOptimizeMultipleWindow():
                     up_gl_gt.append(ml_input)
                     up_gl_gt_idx.append(idx)
             else:
-                if op._is_integrated_puls_boundary(calc_object[0].Stiffener.get_puls_boundary()):
+                if op._is_integrated_puls_boundary(
+                        (calc_object[0].Stiffener or calc_object[0].Plate).get_puls_boundary()):
                     sp_int.append(ml_input)
                     sp_int_idx.append(idx)
                 else:
@@ -1404,34 +1456,13 @@ class CreateOptimizeMultipleWindow():
 
     def _predict_semi_analytical_for_to_run(self, to_run):
         """
-        Predict built-in SemiAnalytical UF results for harmonizer candidate objects.
+        Predict built-in SemiAnalytical UF results for harmonizer candidate objects, as the optimiser does it.
 
         Returns columns [buckling_uf, ultimate_uf, valid_prediction, acceptance].
         U3 reuses this GUI slot through the runtime S3/U3 adapter.
         """
-        sort_again = np.full([len(to_run), 4], float('inf'), dtype=float)
-        sort_again[:, 2] = 0
-        sort_again[:, 3] = 0.87
-
-        try:
-            if hasattr(op.semi_analytical, 'predict_anystructure_uf_batch'):
-                return op.semi_analytical.predict_anystructure_uf_batch(
-                    to_run,
-                    default_acceptance=0.87,
-                    cache={},
-                )
-        except Exception:
-            pass
-
-        local_cache = {}
-        for idx, (calc_object, x, lat_press) in enumerate(to_run):
-            sort_again[idx, 0:4] = op._predict_semi_analytical_uf(
-                calc_object,
-                lat_press,
-                cache=local_cache,
-            )
-
-        return sort_again
+        processes = getattr(self, '_new_processes', None)
+        return op._solve_semi_analytical_candidates(to_run, 0.87, None if processes is None else processes.get())
 
     def _predict_ml_numeric_for_to_run(self, to_run):
         """
@@ -1466,7 +1497,8 @@ class CreateOptimizeMultipleWindow():
                 else:
                     key = 'up_glgt'
             else:
-                if op._is_integrated_puls_boundary(calc_object[0].Stiffener.get_puls_boundary()):
+                if op._is_integrated_puls_boundary(
+                        (calc_object[0].Stiffener or calc_object[0].Plate).get_puls_boundary()):
                     key = 'sp_int'
                 else:
                     key = 'sp_glgt'
@@ -1520,6 +1552,8 @@ class CreateOptimizeMultipleWindow():
                     sort_again[global_idx, 1] = float('inf')
                     sort_again[global_idx, 2] = valid_int
 
+        usage = sort_again[:, 0:2]
+        usage[~(usage > -np.inf)] = np.inf  # not a number or -infinity: fails, as solver_feedback.usage
         return sort_again
 
     def update_running_time(self, *args):
@@ -1571,7 +1605,7 @@ class CreateOptimizeMultipleWindow():
         fatigue_obj = self._line_fatigue(line)
         if fatigue_obj is not None:
             self._opt_results[line][2] = opt.create_new_calc_obj(
-                init_obj=self._line_stiffener(line),
+                init_obj=self._line_stiffener(line) or self._line_structure(line).Plate,
                 x=x,
                 fat_dict=fatigue_obj.get_fatigue_properties())[1]
         else:
@@ -1626,6 +1660,7 @@ class CreateOptimizeMultipleWindow():
         Drawing properties in the canvas.
         :return:
         '''
+        init_obj, opt_obj = _drawable(init_obj), _drawable(opt_obj)
         ctr_x = self._prop_canvas_dim[0] / 2
         ctr_y = self._prop_canvas_dim[1] / 2 + 200
         opt_color, opt_stippe = 'red', 'gray12'
@@ -2030,7 +2065,8 @@ class CreateOptimizeMultipleWindow():
         else:
             to_return = {}
             for line in self._active_lines:
-                if self._opt_results[line][0] is not None:
+                result = self._opt_results.get(line)  # a line selected after the run has none
+                if result is not None and result[0] is not None:
                     to_return[line] = self._opt_results[line]
                 else:
                     messagebox.showinfo(title='None in results, cannot return', message='None in results, c'

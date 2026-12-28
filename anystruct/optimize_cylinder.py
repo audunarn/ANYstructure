@@ -3,12 +3,16 @@
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
-import time, os, datetime
+import copy, time, os, datetime
 from tkinter import messagebox
 from tkinter import ttk
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import cpu_count
 
+try:
+    from anystruct import solver_feedback
+except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
 try:
     import anystruct.main_application as main_application
     import anystruct.optimize as op
@@ -52,9 +56,10 @@ class CreateOptimizeCylinderWindow():
         else:
             self.app = app
             active_bundle = app._line_to_struc[app._active_line]
-            self._initial_structure_obj = line_structure.structure(active_bundle)
-            self._initial_calc_obj = line_structure.structure(active_bundle)
-            self._initial_cylinder_obj = line_structure.cylinder(active_bundle)
+            # Copies: the model changes only when the result is accepted.
+            self._initial_structure_obj = copy.deepcopy(line_structure.structure(active_bundle))
+            self._initial_calc_obj = copy.deepcopy(line_structure.structure(active_bundle))
+            self._initial_cylinder_obj = copy.deepcopy(line_structure.cylinder(active_bundle))
             self._fatigue_object = line_structure.fatigue(active_bundle)
             try:
                 self._fatigue_pressure = app.get_fatigue_pressures(app._active_line,
@@ -1003,6 +1008,7 @@ class CreateOptimizeCylinderWindow():
         table_frame.columnconfigure(2, weight=1)
         table_frame.rowconfigure(0, weight=1)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         function for button
@@ -1600,6 +1606,10 @@ class CreateOptimizeCylinderWindow():
 
         if __name__ == '__main__':
             self._frame.destroy()
+            return
+
+        if not self._opt_results or self._opt_results[0] is None:
+            messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
 
         try:

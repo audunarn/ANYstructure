@@ -1,5 +1,7 @@
 #Making reports for the project
 
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.pdfmetrics import stringWidth
 import time
 from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import Spacer
@@ -24,11 +26,48 @@ try:
     import anystruct.helper as hlp
     import anystruct.line_structure as line_structure
     from anystruct.semianalytical_design import design_usage_note
+    from anystruct import solver_feedback
 except ModuleNotFoundError:
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.line_structure as line_structure
     from ANYstructure.anystruct.semianalytical_design import design_usage_note
+    from ANYstructure.anystruct import solver_feedback
+
+
+_TEXT_X, _TEXT_FONT, _TEXT_SIZE = 30, 'Helvetica-Oblique', 10
+_TEXT_WIDTH = A4[0] - _TEXT_X - 20
+_TEXT_TOP, _TEXT_BOTTOM = A4[1] - 40, 20
+
+
+def wrapped_to_page(text):
+    '''The text in parts that are not wider than the page; a text that fits is returned unchanged.'''
+    if stringWidth(text, _TEXT_FONT, _TEXT_SIZE) <= _TEXT_WIDTH:
+        return [text]
+    indent = '    '
+    width = _TEXT_WIDTH - stringWidth(indent, _TEXT_FONT, _TEXT_SIZE)
+    parts = []
+    for part in simpleSplit(text, _TEXT_FONT, _TEXT_SIZE, width):
+        while stringWidth(part, _TEXT_FONT, _TEXT_SIZE) > width:  # a word longer than the line
+            cut = len(part) - 1
+            while cut > 1 and stringWidth(part[:cut], _TEXT_FONT, _TEXT_SIZE) > width:
+                cut -= 1
+            parts.append(part[:cut])
+            part = part[cut:]
+        parts.append(part)
+    return parts[:1] + [indent + part for part in parts[1:]]
+
+
+def highest_buckling_utilization(buckling):
+    '''Largest prescriptive usage factor, None without any.'''
+    return max((value for _, value in solver_feedback.prescriptive_usage_factors(buckling)), default=None)
+
+
+def semi_analytical_warning_lines(semi_analytical):
+    '''Warning lines for a SemiAnalytical result state; none unless the confidence is low.'''
+    lines = solver_feedback.confidence_lines(semi_analytical.get('low confidence'),
+                                             semi_analytical.get('confidence_reasons', []))
+    return [part for line in lines for part in wrapped_to_page(line)]
 
 
 def create_report(input_data):
@@ -103,6 +142,31 @@ class LetterMaker(object):
         self.seconds = seconds
         self.data = data
         self.draw_lines()
+
+    def _begin_text(self, y):
+        '''A text object of the line results: lines wrapped to the page width, continued on a new page.'''
+        textobject = self.c.beginText()
+        textobject.setTextOrigin(_TEXT_X, y)
+        textobject.setFont(_TEXT_FONT, _TEXT_SIZE)
+        textobject.continued = False
+        write = textobject.textLine
+
+        def text_line(text=''):
+            for part in wrapped_to_page(text):
+                if textobject.getY() < _TEXT_BOTTOM:
+                    self.c.drawText(textobject)  # what is written so far, then the same object starts again
+                    self.c.showPage()
+                    colour = textobject._fillColorObj
+                    textobject.__init__(self.c)
+                    textobject.setTextOrigin(_TEXT_X, _TEXT_TOP)
+                    textobject.setFont(_TEXT_FONT, _TEXT_SIZE)
+                    if colour is not None:
+                        textobject.setFillColor(colour)
+                    textobject.continued = True
+                write(part)
+
+        textobject.textLine = text_line
+        return textobject
 
     def createDocument(self):
         """"""
@@ -183,10 +247,18 @@ class LetterMaker(object):
                     struc_obj = line_structure.structure(line_bundle)
                     fo = line_structure.fatigue(line_bundle)
                     pressure = self.data.highest_pressures[line]['normal']/1000
-                    textobject = self.c.beginText()
-                    textobject.setTextOrigin(30,vpos)
-                    textobject.setFont("Helvetica-Oblique", 10)
+                    # Room for the whole block on this page (about 15 lines, and the warnings).
+                    warnings = semi_analytical_warning_lines(result_state.get('SemiAnalytical', {}).get(line, {})) \
+                        if self.data.buckling_method == 'SemiAnalytical S3/U3' else []
+                    girder_note = solver_feedback.girder_note(struc_obj.Girder is not None, self.data.buckling_method)
+                    girder_lines = wrapped_to_page(girder_note) if girder_note else []
+                    if vpos - 12 * (15 + len(warnings) + len(girder_lines)) < 20:
+                        self.c.showPage()
+                        vpos = 950 - delta
+                    textobject = self._begin_text(vpos)
                     textobject.textLine('*********** '+line+' ***********')
+                    for girder_line in girder_lines:
+                        textobject.textLine(girder_line)
                     textobject.textLine('Plate thickness: '+ str(struc_obj.Plate.get_pl_thk()*1000)+ ' [mm]          '
                                                                                                'Stiffener spacing: '+
                                         str(struc_obj.Plate.get_s()*1000)+' [mm]'+ '          Span: '+
@@ -263,20 +335,13 @@ class LetterMaker(object):
                     if self.data.buckling_method == 'DNV-RP-C201 - prescriptive':
                         textobject.setFillColor('red') if result_state['colors'][line]['buckling'] == 'red' \
                             else textobject.setFillColor('black')
-                        buc_util = list()
-                        for key, val in result_state['buckling'][line].items():
-                            for uf in val.values():
-                                if type(uf) == list:
-                                    buc_util.append(uf[0])
-                                    buc_util.append(uf[1])
-                                else:
-                                    buc_util.append(uf)
-
-                        textobject.textLine('Highest buckling utilization DNV-RP-C203: '+
-                                            str(round(max(buc_util),2))+
-                                            ' -> '+'OK' if max(buc_util) < 1 else
-                                            'Highest buckling utilization DNV-RP-C203: '+
-                                            str(round(max(buc_util),2))+' -> '+'NOT OK')
+                        buc_util = highest_buckling_utilization(result_state['buckling'][line])
+                        textobject.textLine('Torsional buckling beta used: ' +
+                                            solver_feedback.beta_used_text(result_state['buckling'][line]))
+                        textobject.textLine(
+                            'Highest buckling utilization DNV-RP-C201: ' +
+                            ('not calculated' if buc_util is None else
+                             str(round(buc_util, 2)) + ' -> ' + ('OK' if buc_util < 1 else 'NOT OK')))
                     elif self.data.buckling_method == 'SemiAnalytical S3/U3':
                         puls_method = line_structure.plate(line_bundle).get_puls_method()
                         puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
@@ -311,6 +376,9 @@ class LetterMaker(object):
                             )
                             textobject.setFillColor('black')
                             textobject.textLine('SemiAnalytical UF acceptance limit: <= 1.00')
+                            textobject.setFillColor('darkorange')
+                            for warning in semi_analytical_warning_lines(semi_analytical):
+                                textobject.textLine(warning)
                         else:
                             textobject.setFillColor('red')
                             textobject.textLine(
@@ -373,11 +441,13 @@ class LetterMaker(object):
                     textobject.setFillColor('black')
                     self.c.drawText(textobject)
                     vpos -= 10
+                    # The next block starts below this one.
+                    vpos = min(vpos, textobject.getY() + delta - 12)
+                    if textobject.continued:
+                        vpos = textobject.getY() + delta - 12
                 else:
                     cyl_obj = line_structure.cylinder(line_bundle)
-                    textobject = self.c.beginText()
-                    textobject.setTextOrigin(30, vpos)
-                    textobject.setFont("Helvetica-Oblique", 10)
+                    textobject = self._begin_text(vpos)
                     textobject.textLine('*********** ' + line + ' ***********')
                     if cyl_obj.geometry == 9:
                         textobject.textLine(
@@ -448,10 +518,13 @@ class LetterMaker(object):
 
                     self.c.drawText(textobject)
                     vpos += 10
+                    if textobject.continued:
+                        vpos = textobject.getY() + delta - 12
             else:
-                textobject.setFont("Helvetica-Oblique", 10)
+                textobject = self._begin_text(vpos)
                 textobject.textLine('*********** '+line+' ***********')
                 textobject.textLine('(no structural properties defined)')
+                self.c.drawText(textobject)
             if vpos <= 290:
                 self.c.showPage()
                 vpos = 950
@@ -537,8 +610,10 @@ class LetterMaker(object):
 
                     method = line_plate.get_puls_method()
                     method = 'ultimate' if str(method).lower() in ['2', 'ultimate'] else 'buckling'
+                    low = self.data.buckling_method == 'SemiAnalytical S3/U3' and \
+                        all_line_data.get('SemiAnalytical', {}).get(line, {}).get('low confidence')
                     try:
-                        self.c.setStrokeColor(colors[line][method])
+                        self.c.setStrokeColor(solver_feedback.shown_color(colors[line][method], low))
                     except KeyError:
                         self.c.setStrokeColor('black')
 
@@ -566,7 +641,9 @@ class LetterMaker(object):
                 elif self.data.buckling_method == 'SemiAnalytical S3/U3':
                     puls_method = line_plate.get_puls_method()
                     puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
-                    self.c.setStrokeColor(all_line_data.get('SemiAnalytical colors', {}).get(line, {}).get(puls_method, 'black'))
+                    self.c.setStrokeColor(solver_feedback.shown_color(
+                        all_line_data.get('SemiAnalytical colors', {}).get(line, {}).get(puls_method, 'black'),
+                        all_line_data.get('SemiAnalytical', {}).get(line, {}).get('low confidence')))
                 elif self.data.buckling_method == 'ML-Numeric (PULS based)':
                     puls_method = line_plate.get_puls_method()
                     puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
@@ -877,7 +954,7 @@ class LetterMaker(object):
                 pressure = round(self.data.highest_pressures[line]['normal'] / 1000, 0)
 
                 try:
-                    buckling_uf = str(round(max(result_state['buckling'][line]), 2))
+                    buckling_uf = str(round(highest_buckling_utilization(result_state['buckling'][line]), 2))
                 except (TypeError, KeyError, ValueError):
                     buckling_uf = None
 
