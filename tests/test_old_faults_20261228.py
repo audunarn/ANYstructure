@@ -350,7 +350,9 @@ def test_a_resize_keeps_what_is_typed_and_a_selection_still_loads(application, t
     app._new_sigma_x1.set(123)
     app._new_field_len.set(3210)
     typed = _entries(app)
+    app._main_canvas.delete('all')
     _resize(app)
+    assert app._main_canvas.find_all()  # the resize does redraw
     assert _entries(app) == typed
     for line in ('line4', 'line3'):  # selecting loads the stored values of the line
         _click_on(app, line, monkeypatch)
