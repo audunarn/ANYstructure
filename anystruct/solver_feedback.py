@@ -397,6 +397,7 @@ def one_search(method):
     """
     For the searches of the optimiser windows. While one runs, the Run, study and Return buttons are disabled and a
     second search or a Return is refused (window._searching); a search that stops with an error leaves no result.
+    However it ends, the Run button gets back its text and state, and after an error also its colours.
     """
     @functools.wraps(method)
     def run(window, *args, **kwargs):
@@ -405,12 +406,16 @@ def one_search(method):
         buttons = [button for button in (getattr(window, name, None) for name in (
             'run_button', 'close_and_save', 'cost_study_button', 'weight_weld_study_button')) if button is not None]
         states = [button.cget('state') for button in buttons]
+        run_button = getattr(window, 'run_button', None)
+        look = {} if run_button is None else {name: run_button.cget(name) for name in ('text', 'relief', 'bg', 'fg')}
         window._searching = True
+        failed = False
         try:
             for button in buttons:
                 button.config(state='disabled')
             return method(window, *args, **kwargs)
         except BaseException:
+            failed = True
             if hasattr(window, '_opt_results'):
                 window._opt_results = type(window._opt_results)()
             if hasattr(window, '_geo_results'):
@@ -423,6 +428,8 @@ def one_search(method):
                     frame.update()  # clicks made during the search meet buttons that are still disabled
                 for button, state in zip(buttons, states):
                     button.config(state=state)
+                if look:
+                    run_button.config(**(look if failed else {name: look[name] for name in ('text', 'relief')}))
             except tk.TclError:
                 pass  # the window was closed
             finally:

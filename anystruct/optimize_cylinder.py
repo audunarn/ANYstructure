@@ -840,6 +840,7 @@ class CreateOptimizeCylinderWindow():
         tk.Button(cost_window, text='Cancel', command=cost_window.destroy, bg='white') \
             .place(x=220, y=110, width=90)
 
+    @solver_feedback.errors_shown('Optimisation')
     @solver_feedback.one_search
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
@@ -1070,9 +1071,7 @@ class CreateOptimizeCylinderWindow():
                                                                'There may be no alternative that is acceptable.\n')
 
         self.run_button.config(bg='green')
-        self.run_button.config(fg='yellow')
-        self.run_button.config(text='RUN OPTIMIZATION')
-        self.run_button.config(relief="raised")
+        self.run_button.config(fg='yellow')  # one_search gives back the text
 
     def _get_weld_study_bias_values(self):
         try:
@@ -1244,6 +1243,7 @@ class CreateOptimizeCylinderWindow():
                 fg='red',
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
+    @solver_feedback.errors_shown('Optimisation')
     @solver_feedback.one_search
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),

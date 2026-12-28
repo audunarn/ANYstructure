@@ -1623,9 +1623,7 @@ class CreateOptimizeWindow():
                                                                'There may be no alternative that is acceptable.\n')
 
         self.run_button.config(bg='green')
-        self.run_button.config(fg='yellow')
-        self.run_button.config(text='RUN OPTIMIZATION')
-        self.run_button.config(relief="raised")
+        self.run_button.config(fg='yellow')  # one_search gives back the text
 
     def _return_notes(self):
         '''What the user must know before the result is returned to the line.'''

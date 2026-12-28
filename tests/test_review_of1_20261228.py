@@ -185,3 +185,33 @@ def test_the_estimate_of_the_multiple_window_is_not_zero_with_the_spacing_kept(a
     window._new_algorithm_random_trials.set(100)
     assert window.get_running_time() >= 1
 
+# -- 8. the Run button after an error ---------------------------------------------------------------------------------
+def _look(button):
+    return {name: str(button.cget(name)) for name in ('text', 'relief', 'bg', 'fg', 'state')}
+
+
+def _fails(*args, **kwargs):
+    raise RuntimeError('stopped')
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('kind', ['single', 'cylinder', 'multiple'])
+@pytest.mark.parametrize('study', [False, True], ids=['run', 'study'])
+def test_the_run_button_is_restored_after_an_error(application, kind, study, monkeypatch):
+    tk, app = application
+    if study and kind == 'multiple':
+        pytest.skip('the multiple window has no study')
+    if kind == 'multiple':
+        window = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+    else:
+        window = _open(tk, app, kind)
+    before = _look(window.run_button)
+    monkeypatch.setattr(op, 'run_optmizataion', _fails)
+    del app.messages[:]
+    with pytest.raises(RuntimeError):
+        if study:
+            window.run_cost_study({'steel': 1.0, 'weld': 1.0})
+        else:
+            window.run_optimizaion()
+    assert _look(window.run_button) == before
+    assert any('stopped' in message for message in app.messages)
