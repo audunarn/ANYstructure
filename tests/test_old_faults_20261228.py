@@ -86,3 +86,60 @@ def test_every_check_of_a_span_search_has_the_chosen_scaling_factors(algorithm, 
                             const_chk=BUCKLING, processes=1, use_weight_filter=False, fdwn=0.3, fup=0.2,
                             is_geometric=True, fatigue_obj=[None, None], fat_press_ext_int=[None, None],
                             slamming_press=[0, 0], min_max_span=(2, 6), tot_len=8)
+
+
+# -- 2. a design pressure edited in the optimiser window --------------------------------------------------------------
+def _edited_pressure_window(tk, app, pressure_mpa):
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 20)
+    for name, value in (('spacing', 760), ('web_h', 400), ('web_thk', 12), ('fl_w', 150), ('fl_thk', 20)):
+        for end in ('upper', 'lower'):
+            getattr(window, f'_new_{name}_{end}').set(value)
+    window._new_design_pressure.set(pressure_mpa)
+    window.run_optimizaion()
+    assert window._opt_results[0] is not None
+    return window
+
+
+def _answers(monkeypatch, tk, answer):
+    questions = []
+    monkeypatch.setattr(tk.messagebox, 'askyesno',
+                        lambda title, message, **kwargs: questions.append(message) or answer)
+    return questions
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('answer', [False, True], ids=['no', 'yes'])
+def test_return_warns_when_the_panel_fails_with_the_lines_own_pressure(application, answer, monkeypatch):
+    tk, app = application
+    window = _edited_pressure_window(tk, app, 0.1)
+    line_pressure = window._lateral_pressure
+    assert line_pressure == pytest.approx(0.41261, rel=1e-4)
+    chosen = window._opt_results[0]
+    accepted_uf = r4._accepted_uf(r4._accepted_checks(window._opt_results, chosen), r4.PRESCRIPTIVE)
+    at_line = op.any_constraints_all(window._result_x_from_structure(chosen), chosen, line_pressure, float('inf'),
+                                     chk=window._get_constraint_tuple())
+    assert not at_line[0] and at_line[1] == 'Buckling'
+    before = r4._model(app)
+    questions = _answers(monkeypatch, tk, answer)
+    window.save_and_close()
+    assert len(questions) == 1
+    assert f'{accepted_uf:.3f}' in questions[0] and f'{at_line[3][3]:.3f}' in questions[0]
+    assert '100 kPa' in questions[0] and '412.61 kPa' in questions[0]
+    if answer:
+        assert app._line_to_struc['line3'][0].Plate.get_pl_thk() == pytest.approx(0.02)
+    else:
+        assert r4._model(app) == before and window._frame.winfo_exists()
+
+
+@pytest.mark.gui
+def test_return_asks_nothing_when_the_panel_also_passes_the_lines_own_pressure(application, monkeypatch):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    window._new_design_pressure.set(0.1)
+    window.run_optimizaion()
+    assert window._opt_results[0] is not None
+    questions = _answers(monkeypatch, tk, False)
+    window.save_and_close()
+    assert not questions and app._line_to_struc['line3'][0].Plate.get_pl_thk() == pytest.approx(0.028)

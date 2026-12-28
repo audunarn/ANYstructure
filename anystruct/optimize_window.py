@@ -1,4 +1,5 @@
 # This is where the optimization is done.
+import math
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
@@ -1260,6 +1261,10 @@ class CreateOptimizeWindow():
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
         selected_mat_fac = self._prepare_structure_for_optimization()
+        # What this run searches with, for the check of its result when it is returned.
+        self._run_record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
+                                checks=self._get_constraint_tuple(), fat_press=self._get_fatigue_pressure_tuple(),
+                                ml_algo=self._get_ml_algo_for_optimization())
         return op.run_optmizataion(self._initial_calc_obj, self.get_lower_bounds(),
                                    self.get_upper_bounds(), self._new_design_pressure.get(),
                                    self.get_deltas(), algorithm=self._new_algorithm.get(),
@@ -2254,12 +2259,72 @@ class CreateOptimizeWindow():
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
 
+        if not self._accepted_with_the_lines_loads():
+            return
+
         try:
             self.app.on_close_opt_window(self._opt_results)
         except (IndexError, TypeError):
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
         self._frame.destroy()
+
+    def _accepted_with_the_lines_loads(self):
+        '''
+        Return does not change the loads of the line. A panel optimised for another design or slamming pressure is
+        checked with the line's own; if it fails, the user chooses whether to install it.
+        '''
+        record = getattr(self, '_run_record', None)
+        if record is None:
+            return True
+        run = record['pressure'], record['slamming']
+        own = self._lateral_pressure, self._slamming_pressure
+        if all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) for a, b in zip(run, own)):
+            return True
+
+        # The accepted panel as it is: with its own dimensions as the candidate, no stress is scaled.
+        chosen = self._opt_results[0]
+        plate, stiffener, girder = chosen.Plate, chosen.Stiffener, chosen.Girder
+        section = [0, 0, 0, 0] if stiffener is None else [stiffener.get_web_h(), stiffener.get_web_thk(),
+                                                          stiffener.get_fl_w(), stiffener.get_fl_thk()]
+        x = [plate.get_s(), plate.get_pl_thk()] + section + \
+            [plate.span, plate.girder_lg if stiffener is None else stiffener.girder_lg]
+        if girder is not None:
+            x[7] = girder.girder_lg
+            x += [girder.get_web_h(), girder.get_web_thk(), girder.get_fl_w(), girder.get_fl_thk()]
+        elif stiffener is not None:
+            x.append(stiffener.stiffener_type)
+        fatigue = None if self._fatigue_object is None else self._fatigue_object.get_fatigue_properties()
+
+        def check(pressure, slamming):
+            ml_results = op._flat_ml_results_for_candidate(x, chosen, pressure, record['checks'],
+                                                           ml_algo=record['ml_algo'])
+            return op.any_constraints_all(x, chosen, pressure, float('inf'), chk=record['checks'], fat_dict=fatigue,
+                                          fat_press=record['fat_press'], slamming_press=slamming,
+                                          ml_results=ml_results)
+
+        with_line = check(*own)
+        if with_line[0]:
+            return True
+        reason = with_line[1]
+        index = {'Section modulus': 1, 'Local stiffener buckling': 2, 'Buckling': 3, 'Minimum plate thickness': 4,
+                 'Minimum shear area': 5, 'Fatigue': 6, 'Slamming': 7, 'SemiAnalytical': 8,
+                 'Buckling ML-Numeric': 10}.get(reason)
+        factors = ''
+        if index is not None:
+            factors = (f': usage factor {with_line[3][index]:.3f} '
+                       f'({check(*run)[3][index]:.3f} with the pressure optimised for)')
+        optimised_for = f'{run[0] * 1000:g} kPa'
+        line_has = f'{own[0] * 1000:g} kPa'
+        if not math.isclose(run[1], own[1], rel_tol=1e-9, abs_tol=1e-12):
+            optimised_for += f' and slamming pressure {run[1]:g}'
+            line_has += f' and slamming pressure {own[1]:g}'
+        return messagebox.askyesno(
+            title="Fails with the line's loads",
+            message=f'The panel was optimised for {optimised_for}, but Return does not change the loads: the line '
+                    f'has {line_has}.\n\nWith the loads of the line it fails the check "{reason}"{factors}.'
+                    f'\n\nInstall the panel anyway?',
+            parent=self._frame)
 
     def algorithm_info(self):
         ''' When button is clicked, info is displayed.'''
