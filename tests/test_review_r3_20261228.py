@@ -493,6 +493,7 @@ def test_the_span_optimiser_window_does_not_change_the_model(application, monkey
     _set_bounds(window, 24)
     window._new_opt_span_min.set(3)
     window._new_opt_span_max.set(4)
+    monkeypatch.chdir(tmp_path)  # saving also writes geo_opt_2.pickle here
     saved = tmp_path / 'span.txt'
     monkeypatch.setattr(optimize_geometry.filedialog, 'asksaveasfile', lambda **kwargs: open(saved, 'w'))
     window.run_optimizaion(save_results=True)
