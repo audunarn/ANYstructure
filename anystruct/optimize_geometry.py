@@ -250,6 +250,7 @@ class CreateOptGeoWindow():
         self._opt_structure = {}
         self._opt_frames_obj = []
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1800x1050')
         self._frame.grab_set()

@@ -150,6 +150,7 @@ class CreateOptimizeMultipleWindow():
             self._ML_buckling = app._ML_buckling
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1850x1250')
         self._frame.grab_set()

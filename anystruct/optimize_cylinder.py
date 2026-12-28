@@ -84,6 +84,7 @@ class CreateOptimizeCylinderWindow():
             self._made_for = app._active_line, solver_feedback.line_state(app, app._active_line)
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1700x1000')
         self._frame.grab_set()

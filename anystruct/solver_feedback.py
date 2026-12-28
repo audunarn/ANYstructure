@@ -524,6 +524,20 @@ def set_input(variable, value):
         variable.get = _reader(type(variable).get(variable), None)
 
 
+def cancel_callbacks_on_close(frame):
+    """When the window closes, its callbacks that are still queued (after) are cancelled."""
+    def cancel(event):
+        if event.widget is not frame:
+            return
+        own = set(getattr(frame, '_tclCommands', None) or ())
+        for identifier in frame.tk.splitlist(frame.tk.call('after', 'info')):
+            script = frame.tk.splitlist(frame.tk.call('after', 'info', identifier))[0]
+            if str(script) in own:
+                frame.after_cancel(identifier)
+
+    frame.bind('<Destroy>', cancel, add='+')
+
+
 def main_window_choice(app):
     """(material factor, method) as chosen in the main window."""
     return float(app._new_material_factor.get()), app._new_buckling_method.get()

@@ -87,6 +87,7 @@ class CreateOptimizeWindow():
         self._has_girder = self._initial_calc_obj.Girder is not None
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         if self._is_unstiffened_plate:
             window_title = "Optimize unstiffened plate"
         elif self._has_girder:

@@ -299,4 +299,27 @@ def test_return_asks_nothing_with_the_same_choice(application, monkeypatch):
     assert not _asked(tk, window, monkeypatch, False)
 
 
+# -- 5. closing a window leaves no callback queued ---------------------------------------------------------------------
+def _queued(app):
+    interpreter = app._parent.tk
+    names = []
+    for identifier in interpreter.splitlist(interpreter.call('after', 'info')):
+        names.append(str(interpreter.splitlist(interpreter.call('after', 'info', identifier))[0]))
+    return [name for name in names if 'update_running_time' in name or name.endswith('poll')]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('kind', ['single-run', 'cylinder-run', 'multiple-run', 'span-run'])
+def test_closing_a_window_leaves_no_callback_queued(application, kind, monkeypatch, tmp_path):
+    tk, app = application
+    if kind == 'single-run':
+        app._new_buckling_method.set(r4.PRESCRIPTIVE)
+    window, _ = _window(tk, app, kind, monkeypatch, tmp_path)
+    window.schedule_running_time_update()
+    solver_feedback.run_in_background(window._frame, lambda: None, lambda result: None)
+    assert len(_queued(app)) >= 2
+    window._frame.destroy()
+    assert not _queued(app)
+
+
 # -- 6. the study test notices a wrong cost: see test_review_of2_20261228 ----------------------------------------------
