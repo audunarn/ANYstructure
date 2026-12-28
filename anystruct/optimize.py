@@ -87,12 +87,17 @@ def unchecked_checks(structure, const_chk, fat_dict=None, fat_press=None, slammi
     if getattr(structure, 'Girder', None) is not None and any(chosen[7:10]):
         notes.append(('Buckling', f'Buckling NOT checked: {_buckling_method_of(chosen)} does not cover girder panels. '
                                   'Use DNV-RP-C201 - prescriptive, which covers girders.'))
-    if chosen[2] and stiffened:
+    if chosen[0] and not stiffened:
+        notes.append(('Section modulus', 'Section modulus NOT checked: the panel has no stiffener.'))
+    if chosen[6] and not stiffened:
+        notes.append(('Local buckling', 'Local buckling NOT checked: the panel has no stiffener.'))
+    if chosen[2]:
         notes.append(('Shear area', 'Shear area NOT checked: the optimiser has no minimum shear area check.'))
     if chosen[4] and (fat_dict is None or fat_press is None):
         notes.append(('Fatigue', 'Fatigue NOT checked: this panel has no fatigue data.'))
-    if chosen[5] and slamming_press and not stiffened:
-        notes.append(('Slamming', 'Slamming NOT checked: the panel has no stiffener.'))
+    if chosen[5] and not (slamming_press and stiffened):
+        why = 'the panel has no stiffener' if slamming_press else 'no slamming pressure'
+        notes.append(('Slamming', f'Slamming NOT checked: {why}.'))
     return notes
 
 

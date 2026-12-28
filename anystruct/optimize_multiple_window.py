@@ -111,16 +111,6 @@ def helper_harmonizer_multi(iterator):
         return None
 
 
-def _not_checked_by_harmonising(structure, checks, fatigue, fat_press, slamming_press):
-    '''As op.unchecked_checks. Harmonising checks every line without its girder.'''
-    notes = op.unchecked_checks(structure, checks, fatigue, fat_press, slamming_press)
-    if structure.Girder is not None and any(checks[index] for index in (3, 7, 9)):
-        notes = [note for note in notes if note[0] != 'Buckling']
-        notes.insert(0, ('Buckling', 'Girder buckling NOT checked by harmonising. Check the girder with '
-                                     'DNV-RP-C201 - prescriptive.'))
-    return notes
-
-
 class CreateOptimizeMultipleWindow():
     '''
     This class initiates the MultiOpt window.
@@ -964,7 +954,11 @@ class CreateOptimizeMultipleWindow():
                 # The optimiser windows hold the pressure in MPa.
                 panels.append((f'{line}: ', copy.deepcopy(chosen),
                                self.get_pressure_input(line)['lateral pressure'] * 1000))
-        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked))
+        changes = []
+        if getattr(self, 'app', None) is not None:
+            changes = [name + text for name, chosen in checked for text in solver_feedback.return_changes(
+                chosen, self._line_structure(name[:-2]))]
+        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked) + changes)
         return solver_feedback.show_optimised_confidence(
             self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}),
             x=1120, y=195, width=620)
@@ -1136,7 +1130,7 @@ class CreateOptimizeMultipleWindow():
                     None if line_fatigue is None else line_fatigue.get_fatigue_properties(),
                     fdwn=self._new_fdwn.get(), fup=self._new_fup.get())[0]
                 pressures = self.get_pressure_input(line)
-                self._opt_results[line][0].not_checked = _not_checked_by_harmonising(
+                self._opt_results[line][0].not_checked = op.unchecked_checks(
                     line_structure_obj, to_check, line_fatigue, pressures['fatigue pressure'],
                     pressures['slamming pressure'])
 
@@ -2071,7 +2065,8 @@ class CreateOptimizeMultipleWindow():
         else:
             to_return = {}
             for line in self._active_lines:
-                if self._opt_results[line][0] is not None:
+                result = self._opt_results.get(line)  # a line selected after the run has none
+                if result is not None and result[0] is not None:
                     to_return[line] = self._opt_results[line]
                 else:
                     messagebox.showinfo(title='None in results, cannot return', message='None in results, c'

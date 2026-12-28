@@ -5994,7 +5994,7 @@ class Application():
                 for stress_list, this_stress in zip([sig_x, sig_y1, sig_y2, tau_xy],
                                                     [line_data[0].Plate.sigma_x1, line_data[0].Plate.sigma_y1,
                                                      line_data[0].Plate.sigma_y2, line_data[0].Plate.tau_xy]):
-                    if type(stress_list) == float:
+                    if np.isscalar(stress_list):  # a cylinder line above left one, also a NumPy number
                         res.append(1)
                     elif len(stress_list) == 1:
                         res.append(1)
@@ -8394,6 +8394,14 @@ class Application():
                     )
 
                     line_offset = 1
+                    girder_note = solver_feedback.girder_note(obj_scnt_calc_girder is not None,
+                                                              self._new_buckling_method.get())
+                    if girder_note:
+                        for part in textwrap.wrap(girder_note, 105, subsequent_indent='  '):
+                            self._result_canvas.create_text(
+                                [x * 1, (y + (start_y + line_offset) * dy) * 1], text=part,
+                                font=self._text_size["Text 9 bold"], anchor='nw', fill='darkorange3')
+                            line_offset += 1
 
                     # -------------------------------------------------------------------------
                     # Built-in semi-analytical replacement result
@@ -12413,6 +12421,13 @@ class Application():
         '''
         self._prepare_new_structure_context(multi_return)
 
+        if multi_return is not None:
+            # An accepted optimiser result: the line gets that very panel. Nothing is read from the input fields
+            # and the stresses, already scaled by the optimiser, are not scaled again.
+            self._replace_active_line_with_optimized_structure(copy.deepcopy(multi_return[0]))
+            self._refresh_after_structure_change(suspend_recalc)
+            return
+
         if self._uses_visible_structure_inputs(pasted_structure, multi_return, toggle_multi, cylinder_return):
             if self._structure_input_is_missing():
                 self._show_missing_structure_input_warning()
@@ -14211,6 +14226,8 @@ class Application():
         :param returned_structure:
         :return:
         '''
+        if not returned_object or returned_object[0] is None:
+            return  # no result: nothing changes
         self.save_no_dialogue(backup=True)  # keeping a backup
 
         simplified_replacement = self._prepare_simplified_optimizer_replacement()
@@ -14235,12 +14252,20 @@ class Application():
         :param returned_structure:
         :return:
         '''
-
+        if not returned_object or returned_object[0] is None:
+            return  # no result: nothing changes
         self._prepare_simplified_optimizer_replacement()
-        self.new_structure(cylinder_return=returned_object[0])
+        self._accept_optimised_cylinder(returned_object[0])
 
         if not self._refresh_simplified_optimizer_replacement():
             self.update_frame()
+
+    def _accept_optimised_cylinder(self, cylinder):
+        """The line gets the cylinder the optimiser accepted; its flat plate inputs are not touched."""
+        self.save_no_dialogue(backup=True)  # keeping a backup
+        project_services.LineStructureService(self._line_to_struc).set_cylinder(self._active_line,
+                                                                              copy.deepcopy(cylinder))
+        self._refresh_after_structure_change(False)
 
     def on_close_opt_multiple_window(self, returned_objects):
         '''

@@ -237,6 +237,28 @@ def not_checked_lines(panels):
     return [name + text for name, structure in panels for _, text in getattr(structure, 'not_checked', ())]
 
 
+def girder_note(structure_has_girder, method):
+    """Warning that the girder itself is not covered by the chosen method; None if it is, or there is no girder."""
+    if structure_has_girder and str(method).startswith(('SemiAnalytical', 'ML-')):
+        return f'Girder NOT checked: {method} does not cover girders. DNV-RP-C201 - prescriptive covers it.'
+    return None
+
+
+def return_changes(accepted, line, pressure=None, line_pressure=None):
+    """Warning lines on what returning an accepted panel to its line changes, or does not change.
+
+    The pressures are in MPa: the one of the accepted panel and the one of the line's loads.
+    """
+    lines = []
+    if accepted.Plate.mat_factor != line.Plate.mat_factor:
+        lines.append(f'Return changes the material factor of the line from {line.Plate.mat_factor:g} to '
+                     f'{accepted.Plate.mat_factor:g}.')
+    if pressure is not None and not math.isclose(pressure, line_pressure, rel_tol=1e-9, abs_tol=1e-12):
+        lines.append(f'Optimised for {pressure * 1000:g} kPa. Return does not change the loads: the line has '
+                     f'{line_pressure * 1000:g} kPa.')
+    return lines
+
+
 def run_in_background(widget, work, done, poll_ms=100):
     """Run work() in a thread and give its result to done() in the GUI thread of widget."""
     outcome = []

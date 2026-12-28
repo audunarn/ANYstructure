@@ -249,6 +249,14 @@ class FeaBucklingSession:
             note = (f"LOW CONFIDENCE in the SemiAnalytical usage factor of {len(low)} panel(s), see the panel "
                     f"details: {', '.join(map(str, low[:20]))}{' ...' if len(low) > 20 else ''}")
             object.__setattr__(self, "diagnostics", tuple(self.diagnostics) + (note,))
+        warned: dict[str, list[str]] = {}
+        for panel in self.panels:
+            warning = (panel.buckling_result or {}).get("warning")
+            if warning:
+                warned.setdefault(warning, []).append(str(panel.field_id))
+        for warning, ids in warned.items():
+            note = f"{warning} Panel(s): {', '.join(ids[:20])}{' ...' if len(ids) > 20 else ''}"
+            object.__setattr__(self, "diagnostics", tuple(self.diagnostics) + (note,))
 
     @property
     def load_cases(self) -> tuple[int, ...]:
@@ -915,6 +923,8 @@ def format_panel_buckling_details(panel: Any, uf_basis: str | None = None) -> st
     failed_check = failed_separate_check(panel)
     if failed_check:
         lines.append(f"SEPARATE CHECK FAILED: {failed_check}")
+    if result_record.get("warning"):
+        lines.append(f"WARNING: {result_record['warning']}")
     result = result_record.get("result")
     if isinstance(result, dict):
         lines.extend(solver_feedback.confidence_lines(result.get("confidence") == "low",
@@ -1043,6 +1053,10 @@ def calculate_field_buckling(
                 "stress": summarize_panel_stresses([stress])[0],
                 "result": buckling_result,
             }
+            girder_note = solver_feedback.girder_note(
+                girder is not None and domain == "Flat plate, stiffened with girder", calculation_method)
+            if girder_note:
+                result_record["warning"] = girder_note
             selected_uf = _selected_uf_from_buckling_result(result_record)
             api_available = (
                 bool(buckling_result.get("available", True))
@@ -3536,6 +3550,10 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
     if "selected UF" in result and _safe_float(result["selected UF"]) is None:
         # The method gave no usage factor. Other keys, such as the separate 'plate lateral pressure UF', do not replace it.
         return None
+    if "selected UF" not in result and (
+            str(item.get("calculation_method") or result.get("method") or "").startswith(("SemiAnalytical", "ML-"))
+            or "buckling UF" in result or "plate lateral pressure UF" in result):
+        return math.inf  # no selected usage factor is a failure, never replaced by another one
     if solver_feedback.is_prescriptive(result):  # RP-C201
         checked = solver_feedback.checked_prescriptive(result)
         values = [uf for _, uf in solver_feedback.prescriptive_usage_factors(checked)]

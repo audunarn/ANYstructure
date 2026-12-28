@@ -849,19 +849,21 @@ class CreateOptimizeWindow():
         tk.Label(self._frame, text='Check for buckling (ML-Numeric)') \
             .place(x=constraint_x, y=constraint_y + 10 * constraint_dy)
 
-        tk.Checkbutton(self._frame, variable=self._new_check_sec_mod) \
+        # A plate without stiffener has none of these checks: they cannot be chosen.
+        stiffener_state = tk.DISABLED if self._is_unstiffened_plate else tk.NORMAL
+        tk.Checkbutton(self._frame, variable=self._new_check_sec_mod, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 0 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_min_pl_thk) \
             .place(x=constraint_chk_x, y=constraint_y + 1 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_shear_area) \
+        tk.Checkbutton(self._frame, variable=self._new_check_shear_area, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 2 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_buckling) \
             .place(x=constraint_chk_x, y=constraint_y + 3 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_check_fatigue) \
             .place(x=constraint_chk_x, y=constraint_y + 4 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_slamming) \
+        tk.Checkbutton(self._frame, variable=self._new_check_slamming, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 5 * constraint_dy - 4)
-        tk.Checkbutton(self._frame, variable=self._new_check_local_buckling) \
+        tk.Checkbutton(self._frame, variable=self._new_check_local_buckling, state=stiffener_state) \
             .place(x=constraint_chk_x, y=constraint_y + 6 * constraint_dy - 4)
         tk.Checkbutton(self._frame, variable=self._new_use_weight_filter) \
             .place(x=constraint_chk_x, y=constraint_y + 7 * constraint_dy - 4)
@@ -1244,7 +1246,10 @@ class CreateOptimizeWindow():
                  self._fatigue_pressure['p_int']['part']))
 
     def _prepare_structure_for_optimization(self):
-        self._initial_calc_obj.Plate.set_span(self._new_span.get())
+        span = self._new_span.get()
+        for part in (self._initial_calc_obj.Plate, self._initial_calc_obj.Stiffener, self._initial_calc_obj.Girder):
+            if part is not None:  # SemiAnalytical and ML build their candidates from each part
+                part.set_span(span)
         selected_mat_fac = self._get_material_factor_for_optimization()
         self._initial_calc_obj.Plate.mat_factor = selected_mat_fac
         if self._initial_calc_obj.Stiffener is not None:
@@ -1365,7 +1370,7 @@ class CreateOptimizeWindow():
             + ' | ' + self._get_weld_metric_text() + ': ' + str(round(result_weld, 3))
             + ' ' + self._get_weld_metric_unit()
         )
-        self._result_label.config(text=text)
+        self._result_label.config(text='\n'.join([text] + self._return_notes()))
 
         self._new_opt_spacing.set(round(self._opt_results[0].Plate.get_s(), 5))
         self._new_opt_pl_thk.set(round(self._opt_results[0].Plate.get_pl_thk(), 5))
@@ -1583,7 +1588,7 @@ class CreateOptimizeWindow():
                 except Exception:
                     pass
 
-            self._result_label.config(text=text)
+            self._result_label.config(text='\n'.join([text] + self._return_notes()))
 
             self._new_opt_spacing.set(round(self._opt_results[0].Plate.get_s(), 5))
             self._new_opt_pl_thk.set(round(self._opt_results[0].Plate.get_pl_thk(), 5))
@@ -1607,6 +1612,15 @@ class CreateOptimizeWindow():
         self.run_button.config(fg='yellow')
         self.run_button.config(text='RUN OPTIMIZATION')
         self.run_button.config(relief="raised")
+
+    def _return_notes(self):
+        '''What the user must know before the result is returned to the line.'''
+        app = getattr(self, 'app', None)
+        if app is None:
+            return []
+        return solver_feedback.return_changes(
+            self._opt_results[0], line_structure.structure(app._line_to_struc[app._active_line]),
+            pressure=self._new_design_pressure.get(), line_pressure=self._lateral_pressure)
 
     def _not_checked_rows(self, structure):
         '''Rows for the study reports on chosen checks that were not run.'''
@@ -2234,6 +2248,10 @@ class CreateOptimizeWindow():
 
         if __name__ == '__main__':
             self._frame.destroy()
+            return
+
+        if not self._opt_results or self._opt_results[0] is None:
+            messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
 
         try:

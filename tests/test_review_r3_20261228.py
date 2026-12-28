@@ -202,16 +202,17 @@ def test_a_window_that_switches_the_girder_buckling_check_off_says_so(monkeypatc
     assert len(messages) == 1 and 'girder' in messages[0] and 'prescriptive' in messages[0]
 
 
-def test_harmonising_a_girder_line_says_the_girder_was_not_checked():
+@pytest.mark.parametrize('checks, warned', [(PRESCRIPTIVE, False), (SEMI, True)], ids=['prescriptive', 'semi'])
+def test_harmonising_a_girder_line_warns_only_when_the_girder_was_not_checked(checks, warned):
     from tests.test_review_r2_20261228 import _multiple_window
 
     structure = _structure(girder=True)
     x = _x(structure)
-    window = _multiple_window({'line1': structure}, {'line1': 0.0}, PRESCRIPTIVE, 1.15,
+    window = _multiple_window({'line1': structure}, {'line1': 0.0}, checks, 1.15,
                               {'line1': [structure, None, True, [(True, 'Check OK', x, [])]]})
     assert window.opt_harmonizer_historic()
     text = ' '.join(solver_feedback.not_checked_lines([('', window._opt_results['line1'][0])]))
-    assert 'Girder buckling NOT checked' in text
+    assert ('Buckling NOT checked' in text) is warned
 
 
 # -- 3. two buckling methods at once --------------------------------------------------------------------------------

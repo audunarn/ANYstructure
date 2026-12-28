@@ -1608,6 +1608,10 @@ class CreateOptimizeCylinderWindow():
             self._frame.destroy()
             return
 
+        if not self._opt_results or self._opt_results[0] is None:
+            messagebox.showinfo(title='Nothing to return', message='No results to return.')
+            return
+
         try:
             self.app.on_close_opt_cyl_window(self._opt_results)
         except (IndexError, TypeError):

@@ -250,11 +250,15 @@ class LetterMaker(object):
                     # Room for the whole block on this page (about 15 lines, and the warnings).
                     warnings = semi_analytical_warning_lines(result_state.get('SemiAnalytical', {}).get(line, {})) \
                         if self.data.buckling_method == 'SemiAnalytical S3/U3' else []
-                    if vpos - 12 * (15 + len(warnings)) < 20:
+                    girder_note = solver_feedback.girder_note(struc_obj.Girder is not None, self.data.buckling_method)
+                    girder_lines = wrapped_to_page(girder_note) if girder_note else []
+                    if vpos - 12 * (15 + len(warnings) + len(girder_lines)) < 20:
                         self.c.showPage()
                         vpos = 950 - delta
                     textobject = self._begin_text(vpos)
                     textobject.textLine('*********** '+line+' ***********')
+                    for girder_line in girder_lines:
+                        textobject.textLine(girder_line)
                     textobject.textLine('Plate thickness: '+ str(struc_obj.Plate.get_pl_thk()*1000)+ ' [mm]          '
                                                                                                'Stiffener spacing: '+
                                         str(struc_obj.Plate.get_s()*1000)+' [mm]'+ '          Span: '+
