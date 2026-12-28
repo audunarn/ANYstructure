@@ -367,7 +367,7 @@ class CreateOptimizeMultipleWindow():
         self._new_check_slamming.set(False)
         self._new_check_local_buckling.set(True)
         self._new_harmonizer.set(False)
-        self._keep_spacing.set(False)
+        self._keep_spacing.set(True)  # the search has always kept the spacing of each line; untick to search it
         self._new_check_semi_analytical_buckling.set(False)
         self._new_check_ml_buckling.set(False)
         self._new_check_ml_numeric_buckling.set(False)
@@ -468,6 +468,7 @@ class CreateOptimizeMultipleWindow():
                                                                                         y=start_y + 13 * dy)
         tk.Checkbutton(self._frame, variable=self._new_harmonizer).place(x=1070, y=352)
         tk.Checkbutton(self._frame, variable=self._keep_spacing).place(x=1070, y=379)
+        self.trace_keep_spacing_check()
 
         # Optimization objective bias. 0.0 keeps the old weight-only behaviour.
         objective_x = 1070
@@ -707,10 +708,11 @@ class CreateOptimizeMultipleWindow():
         return (1.0 - weld_bias) * weight + weld_bias * weld
 
     def trace_keep_spacing_check(self, *args):
-        if self._keep_spacing.get():
-            self._ent_spacing_lower.configure({"background": "red"})
-            self._ent_delta_spacing.configure({"background": "red"})
-            self._ent_spacing_upper.configure({"background": "red"})
+        """The spacing entries are red while they are not used."""
+        colour = 'red' if self._keep_spacing.get() else 'white'
+        for entry in (self._ent_spacing_lower, self._ent_delta_spacing, self._ent_spacing_upper):
+            entry.configure({"background": colour})
+        self.schedule_running_time_update()
 
     def selected_algorithm(self, event):
         '''

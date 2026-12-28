@@ -358,3 +358,16 @@ def test_a_resize_keeps_what_is_typed_and_a_selection_still_loads(application, t
         structure = app._line_to_struc[line][0]
         assert app._new_material_factor.get() == structure.Plate.mat_factor
         assert app._new_plate_thk.get() == pytest.approx(structure.Plate.get_pl_thk() * 1000)
+
+
+@pytest.mark.gui
+def test_the_spacing_is_kept_by_default_and_the_unused_entries_are_marked(application):
+    """As before the box had effect: an ordinary run does not search the spacing, which takes 40 times as long."""
+    tk, app = application
+    window = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+    structure = window._line_structure('line3')
+    assert window._keep_spacing.get() is True
+    assert window.get_lower_bounds(structure)[0] == window.get_upper_bounds(structure)[0] == structure.Plate.get_s()
+    assert window._ent_spacing_upper.cget('background') == 'red'
+    window._keep_spacing.set(False)
+    assert window._ent_spacing_upper.cget('background') == 'white'
