@@ -35,3 +35,87 @@ def test_a_study_does_not_replace_the_record_of_the_accepted_result(application,
     assert len(questions) == 1 and '100 kPa' in questions[0]
     assert r4._model(app) == before and window._frame.winfo_exists()
 
+# -- 2. the grab, and Return only into the line of the result ---------------------------------------------------------
+def _open(tk, app, kind):
+    if kind == 'single':
+        window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+        r4._set_bounds(window, 28)
+    else:
+        r4._cylinder_line(app, DOMAIN)
+        window = r4._cylinder_window(tk, app, True)
+        r4._single_candidate(window, 40)
+    return window
+
+
+def _toplevels(window):
+    return [child for child in window._frame.winfo_children() if child.winfo_class() == 'Toplevel']
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('kind', ['single', 'cylinder'])
+@pytest.mark.parametrize('closing', ['cancel', 'destroy', 'run'])
+def test_the_grab_comes_back_when_the_cost_window_closes(application, kind, closing):
+    tk, app = application
+    window = _open(tk, app, kind)
+    window._show_cost_study_report = lambda report: None
+    assert _descendants_grab(window) == str(window._frame)
+    window.open_cost_study_window()
+    child = _toplevels(window)[-1]
+    assert _descendants_grab(window) == str(child)
+    buttons = {widget.cget('text'): widget for widget in child.winfo_children() if widget.winfo_class() == 'Button'}
+    if closing == 'cancel':
+        buttons['Cancel'].invoke()
+    elif closing == 'run':
+        buttons['Run cost optimization'].invoke()
+    else:
+        child.destroy()  # also what the close box of the window does
+    assert _descendants_grab(window) == str(window._frame)
+
+
+def _change(app, what):
+    if what == 'other line':
+        app._active_line = 'line4'
+    elif what == 'line gone':
+        del app._line_to_struc['line3']
+    elif what == 'structure':
+        structure = app._line_to_struc['line3'][0]
+        (structure.Plate if structure is not None else app._line_to_struc['line3'][5].ShellObj).set_span(3.3)
+    else:
+        original = app.get_highest_pressure
+        app.get_highest_pressure = lambda line: {**original(line), 'normal': original(line)['normal'] + 1000}
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('kind', ['single', 'cylinder'])
+@pytest.mark.parametrize('what', ['other line', 'line gone', 'structure', 'loads'])
+def test_return_installs_only_in_the_unchanged_line_of_the_result(application, kind, what, monkeypatch):
+    tk, app = application
+    window = _open(tk, app, kind)
+    window.run_optimizaion()
+    assert window._opt_results[0] is not None
+    if what == 'structure' and kind == 'cylinder':
+        app._line_to_struc['line3'][5].sasd += 1e6
+    else:
+        _change(app, what)
+    before = r4._model(app)
+    del app.messages[:]
+    monkeypatch.setattr(tk.messagebox, 'askyesno', lambda *args, **kwargs: True)
+    window.save_and_close()
+    assert r4._model(app) == before and window._frame.winfo_exists()
+    assert any('Nothing is installed' in message and 'line3' in message for message in app.messages)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('what', ['line gone', 'structure', 'loads'])
+def test_the_multiple_return_installs_only_in_unchanged_lines(application, what):
+    tk, app = application
+    window = r4._multiple(tk, app, ['line4', 'line3'], r4.PRESCRIPTIVE, True, False)
+    window.run_optimizaion()
+    assert all(window._opt_results[line][0] is not None for line in ('line3', 'line4'))
+    _change(app, what)
+    before = r4._model(app)
+    del app.messages[:]
+    window.save_and_close()
+    assert r4._model(app) == before and window._frame.winfo_exists()
+    assert any('Nothing is installed' in message and 'line3' in message for message in app.messages)
+

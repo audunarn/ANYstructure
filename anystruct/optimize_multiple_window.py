@@ -168,6 +168,7 @@ class CreateOptimizeMultipleWindow():
         # ----------------------------------COPIED FROM OPTIMIZE_WINDOW-----------------------------------------------
 
         self._opt_results = {}
+        self._made_for = {}  # line: its state when its result was made
         self._opt_actual_running_time = tk.Label(self._frame, text='')
 
         tk.Frame(self._frame, width=770, height=5, bg="grey", colormap="new").place(x=20, y=95)
@@ -872,6 +873,8 @@ class CreateOptimizeMultipleWindow():
 
         for line in self._active_lines:
             init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
+            if getattr(self, 'app', None) is not None:
+                self._made_for[line] = solver_feedback.line_state(self.app, line)
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
@@ -2077,6 +2080,9 @@ class CreateOptimizeMultipleWindow():
                     messagebox.showinfo(title='None in results, cannot return', message='None in results, c'
                                                                                         'annot return values.')
                     return
+
+            if not solver_feedback.may_install(self.app, [(line, self._made_for.get(line)) for line in to_return]):
+                return
 
             self.app.on_close_opt_multiple_window(to_return)
             messagebox.showinfo(title='Return info', message='Returning: ' + str(list(to_return.keys())) +

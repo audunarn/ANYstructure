@@ -11,8 +11,10 @@ import tkinter as tk
 import anybuckling.helpers as _helpers
 
 try:
+    from anystruct import line_structure
     from anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import line_structure
     from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 
 # -- beta in the torsional buckling strength of stiffeners, DNV-RP-C201 sec. 7.5.2 ----------------------------------
@@ -261,6 +263,68 @@ def return_changes(accepted, line, pressure=None, line_pressure=None):
         lines.append(f'Optimised for {pressure * 1000:g} kPa. Return does not change the loads: the line has '
                      f'{line_pressure * 1000:g} kPa.')
     return lines
+
+
+def _plain(value):
+    if isinstance(value, dict):
+        return {str(key): _plain(value[key]) for key in sorted(value, key=str)}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    if hasattr(value, 'tolist'):  # numpy
+        return _plain(value.tolist())
+    if isinstance(value, (int, float)):
+        return float(value)
+    return value
+
+
+def line_state(app, line):
+    """What a result of an optimiser depends on and Return replaces: the structure, cylinder, fatigue data and loads
+    of the line. None without the line."""
+    bundle = app._line_to_struc.get(line)
+    if bundle is None:
+        return None
+    structure, cylinder, fatigue = (line_structure.structure(bundle), line_structure.cylinder(bundle),
+                                    line_structure.fatigue(bundle))
+    try:
+        pressure = app.get_highest_pressure(line)
+    except KeyError:
+        pressure = None
+    return repr(_plain([None if structure is None else structure.get_main_properties(),
+                        None if cylinder is None else cylinder.get_all_properties(),
+                        None if fatigue is None else fatigue.get_fatigue_properties(), pressure]))
+
+
+def may_install(app, made_for, active_line=None):
+    """
+    Return installs a result only in the line it was made for, and only if that line is as it was then.
+    made_for is [(line, line_state)]; active_line is the selected line, for a window that returns to that one.
+    Says why not and gives False otherwise.
+    """
+    from tkinter import messagebox
+    reasons = []
+    for line, state in made_for:
+        if active_line is not None and active_line != line:
+            reasons.append(f'The result is for {line}, but the active line is {active_line or "none"}.')
+        elif line not in app._line_to_struc:
+            reasons.append(f'{line} no longer has a structure.')
+        elif state is None or line_state(app, line) != state:
+            reasons.append(f'{line} or its loads have changed since the result was made.')
+    if reasons:
+        messagebox.showinfo(title='Nothing to return', message='Nothing is installed.\n' + '\n'.join(reasons))
+    return not reasons
+
+
+def modal_child(child, owner):
+    """Give a child window of an optimiser window the input, and give it back however the child is closed."""
+    def restore(event):
+        if event.widget is child:
+            try:
+                owner.grab_set()
+            except tk.TclError:
+                pass  # the optimiser window is closing too
+
+    child.bind('<Destroy>', restore, add='+')
+    child.grab_set()
 
 
 def run_in_background(widget, work, done, poll_ms=100):

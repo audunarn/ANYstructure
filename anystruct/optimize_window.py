@@ -80,6 +80,7 @@ class CreateOptimizeWindow():
             image_dir = app._root_dir + '\\images\\'
             self._root_dir = app._root_dir
             self._ML_buckling = app._ML_buckling
+            self._made_for = app._active_line, solver_feedback.line_state(app, app._active_line)
 
         self._predefined_stiffener_iter = None
         self._is_unstiffened_plate = self._initial_calc_obj.Stiffener is None
@@ -1295,7 +1296,7 @@ class CreateOptimizeWindow():
         cost_window = tk.Toplevel(self._frame)
         cost_window.title('Cost study')
         cost_window.geometry('360x170')
-        cost_window.grab_set()
+        solver_feedback.modal_child(cost_window, self._frame)
 
         steel_cost = tk.DoubleVar()
         weld_cost = tk.DoubleVar()
@@ -2268,6 +2269,9 @@ class CreateOptimizeWindow():
 
         if not self._opt_results or self._opt_results[0] is None:
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
+            return
+
+        if not solver_feedback.may_install(self.app, [self._made_for], self.app._active_line):
             return
 
         if not self._accepted_with_the_lines_loads():
