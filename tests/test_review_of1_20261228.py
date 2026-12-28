@@ -234,3 +234,35 @@ def test_a_study_that_fails_leaves_no_drawn_result_and_no_finished_text(applicat
     window.draw_properties()
     assert 'finished' not in window._opt_actual_running_time.cget('text')
     assert 'failed' in window._opt_actual_running_time.cget('text')
+
+
+# -- 5. the stress scaling factors of the cylinder window ---------------------------------------------------------------
+@pytest.mark.gui
+@pytest.mark.parametrize('algorithm', ['anysmart', 'scipy_de cylinder'])
+def test_the_cylinder_search_uses_the_stress_scaling_factors(application, algorithm, monkeypatch):
+    tk, app = application
+    window = _open(tk, app, 'cylinder')  # one candidate: 30 -> 40 mm shell
+    window._new_algorithm.set(algorithm)
+    window._new_algorithm_random_trials.set(10)
+    before = old._stresses(window._initial_cylinder_obj)
+    results = {}
+    for fup in (0.0, 0.5, 1.0):
+        window._new_fup.set(fup)
+        window._new_fdwn.set(0.0)
+        window.run_optimizaion()
+        assert window._opt_results[0] is not None
+        results[fup] = old._stresses(window._opt_results[0])
+    assert results[0.0] == pytest.approx(before, rel=1e-12)
+    ratio = results[1.0][2] / before[2]  # torsion scales with the shell thickness
+    assert ratio == pytest.approx(30 / 40)
+    assert results[0.5][2] / before[2] == pytest.approx(30 / (30 + 0.5 * 10))
+
+
+def test_the_factors_of_a_cylinder_candidate_default_to_the_full_ratio():
+    """The main window makes a cylinder without factors; its stresses scale as before."""
+    shape = (0.01, 2.0, 0.5, 0, 0, 0, 0)
+    thicker = (0.02, 2.0, 0.5, 0, 0, 0, 0)
+    stresses = [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert op.stress_scaling_cylinder(shape, thicker, stresses)[2] == 1.5
+    assert op.stress_scaling_cylinder(shape, thicker, stresses, fup=0)[2] == 3.0
+    assert op.stress_scaling_cylinder(thicker, shape, stresses, fdwn=0)[2] == 3.0

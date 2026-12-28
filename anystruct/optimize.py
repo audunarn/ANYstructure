@@ -239,6 +239,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
             builtup_stiffener=builtup_stiffener,
             weld_metric=weld_metric,
             cost_factors=cost_factors,
+            fdwn=fdwn,
+            fup=fup,
         )
 
     if cylinder:
@@ -254,6 +256,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
             builtup_stiffener=builtup_stiffener,
             weld_metric=weld_metric,
             cost_factors=cost_factors,
+            fdwn=fdwn,
+            fup=fup,
         )
         return to_return
 
@@ -602,7 +606,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
         to_check = [
             tuple(random.choice(final_comb) + [float('inf'), None, 'p',
                                                (True, True, True, True, True, True, True, False, False, False),
-                                               None, None, 0, 1, 0.5, None, weld_bias, builtup_stiffener,
+                                               None, None, 0, fdwn, fup, None, weld_bias, builtup_stiffener,
                                                weld_metric, cost_factors])
             for dummy in range(10000)
         ]
@@ -631,8 +635,8 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     for val in final_comb:
         final_comb_inc_weight.append(tuple(val + [min_filter_value, None, 'p',
                                                   (True, True, True, True, True, True, True, False, False, False),
-                                                  None, None, 0, 1, 0.5, None, weld_bias, builtup_stiffener,
-                                                  weld_metric, cost_factors]))
+                                                  None, None, 0, fdwn, fup, None, weld_bias,
+                                                  builtup_stiffener, weld_metric, cost_factors]))
 
     pool_processes = _pool_processes(processes, len(final_comb_inc_weight))
     if pool_processes == 1:
@@ -708,7 +712,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     if ass_var == None:
         return None, None, None, False, main_fail
 
-    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, ass_var)
+    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, ass_var, fdwn=fdwn, fup=fup)
     return new_cylinder_obj, main_fail
 
 
@@ -1222,7 +1226,7 @@ def _scipy_de_failure_result(error):
 def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, trials=100000,
                            use_weight_filter=True, predefiened_stiffener_iter=None,
                            weld_bias=0.0, builtup_stiffener=False,
-                           weld_metric='weld_consumables', cost_factors=None):
+                           weld_metric='weld_consumables', cost_factors=None, fdwn=1, fup=0.5):
     """
     Cylinder optimization using SciPy differential evolution over discrete
     component candidate indices.
@@ -1276,8 +1280,8 @@ def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, tria
                 None,
                 None,
                 0,
-                1,
-                0.5,
+                fdwn,
+                fup,
                 None,
                 weld_bias,
                 builtup_stiffener,
@@ -1342,7 +1346,7 @@ def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, tria
     if best_result is None:
         return None, None, None, False, main_fail
 
-    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, best_result[2])
+    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, best_result[2], fdwn=fdwn, fup=fup)
     return new_cylinder_obj, main_fail
 
 
@@ -1691,7 +1695,7 @@ def any_constraints_cylinder(x, obj: calc.CylinderAndCurvedPlate, init_weight, l
                  'Column stability': 2, 'UF longitudinal stiffeners': 3,
                  'Stiffener check': 4, 'UF ring stiffeners': 5, 'UF ring frame': 6, 'Check OK': 7}
 
-    calc_obj = create_new_cylinder_obj(obj, x)
+    calc_obj = create_new_cylinder_obj(obj, x, fdwn=fdwn, fup=fup)
 
     optimizing = True
     try:
@@ -2419,7 +2423,7 @@ def _candidate_value_or_default(value, default):
     return value
 
 
-def create_new_cylinder_obj(init_obj, x_new):
+def create_new_cylinder_obj(init_obj, x_new, fdwn=1, fup=1):
     """
     Create a new cylinder object for a candidate geometry.
 
@@ -2461,7 +2465,7 @@ def create_new_cylinder_obj(init_obj, x_new):
         0.0 if long_obj is None else x_new[1][5],
     )
 
-    new_stresses = stress_scaling_cylinder(x_old, x_new_stress_scaling, stress_press)
+    new_stresses = stress_scaling_cylinder(x_old, x_new_stress_scaling, stress_press, fdwn=fdwn, fup=fup)
     new_obj = copy.deepcopy(init_obj)
     new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd, new_obj.shsd = new_stresses
     new_obj.ShellObj.thk = x_new[0][0]
@@ -3182,7 +3186,7 @@ def calc_weight_cylinder(x):
     return (long_stf_volume + ring_stf_tot_vol + tot_ring_frame_vol + shell_volume) * 7850
 
 
-def stress_scaling_cylinder(x1, x2, stress1):
+def stress_scaling_cylinder(x1, x2, stress1, fdwn=1, fup=1):
     '''
     Scale stresses of a stiffened cylinder.
 
@@ -3216,7 +3220,14 @@ def stress_scaling_cylinder(x1, x2, stress1):
 
     # Torsional, shear and hoop changes by cylinder thickness.
 
-    return sasd1 * (thk_eq1 / thk_eq2), smsd1 * (Itot1 / Itot2), tTsd1 * (t1 / t2), tQsd1 * (t1 / t2), shsd1 * (t1 / t2)
+    # fup and fdwn say how much of the change is used where the stress goes down and up, as for flat panels. 1 is all.
+    def scaled(stress, old, new):
+        if (fdwn if new <= old else fup) == 1:
+            return stress * (old / new)
+        return stress_scaling(stress, old, new, fdwn=fdwn, fup=fup)
+
+    return (scaled(sasd1, thk_eq1, thk_eq2), scaled(smsd1, Itot1, Itot2), scaled(tTsd1, t1, t2), scaled(tQsd1, t1, t2),
+            scaled(shsd1, t1, t2))
 
 
 def stress_scaling(sigma_old, t_old, t_new, fdwn=1, fup=0.5):

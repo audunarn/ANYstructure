@@ -337,7 +337,7 @@ def test_cylinder_weld_bias_filter_does_not_use_panel_weight(monkeypatch):
         RingStfObj = None
         RingFrameObj = None
 
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: FakeCylinder())
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: FakeCylinder())
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 1000.0)
     monkeypatch.setattr(
         opt,
@@ -364,7 +364,7 @@ def test_cylinder_weld_bias_filter_rejects_by_weld_consumables(monkeypatch):
         def get_utilization_factors(self, optimizing=False, empty_result_dict=False):
             return {}
 
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: FakeCylinder())
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: FakeCylinder())
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 1000.0)
     monkeypatch.setattr(
         opt,
@@ -389,7 +389,7 @@ def test_cylinder_weld_length_filter_does_not_use_weld_consumables(monkeypatch):
         RingStfObj = None
         RingFrameObj = None
 
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: FakeCylinder())
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: FakeCylinder())
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 1000.0)
     monkeypatch.setattr(opt, 'calc_weld_length_cylinder', lambda x, include_web_to_flange=False: 10.0)
     monkeypatch.setattr(opt, 'calc_weld_consumable_cylinder', lambda x, include_web_to_flange=False: 1000.0)
@@ -414,7 +414,7 @@ def test_cylinder_weld_length_filter_rejects_by_length(monkeypatch):
         def get_utilization_factors(self, optimizing=False, empty_result_dict=False):
             return {}
 
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: FakeCylinder())
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: FakeCylinder())
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 1000.0)
     monkeypatch.setattr(opt, 'calc_weld_length_cylinder', lambda x, include_web_to_flange=False: 10.0)
     monkeypatch.setattr(opt, 'calc_weld_consumable_cylinder', lambda x, include_web_to_flange=False: 1.0)
@@ -440,7 +440,7 @@ def test_cylinder_cost_filter_uses_weight_and_selected_weld_metric(monkeypatch):
         def get_utilization_factors(self, optimizing=False, empty_result_dict=False):
             return {}
 
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: FakeCylinder())
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: FakeCylinder())
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 100.0)
     monkeypatch.setattr(opt, 'calc_weld_length_cylinder', lambda x, include_web_to_flange=False: 20.0)
     monkeypatch.setattr(opt, 'calc_weld_consumable_cylinder', lambda x, include_web_to_flange=False: 2000.0)
@@ -475,7 +475,7 @@ def test_cylinder_constraints_request_optimizer_tuple_for_full_cylinder(monkeypa
             return {'Check OK': True}
 
     fake_cylinder = FakeCylinder()
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x: fake_cylinder)
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, x, **factors: fake_cylinder)
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda x: 100.0)
 
     result = opt.any_constraints_cylinder(
@@ -701,7 +701,7 @@ def test_scipy_de_cylinder_returns_best_valid_sampled_candidate(monkeypatch):
     monkeypatch.setattr(opt, 'any_constraints_cylinder', fake_any_constraints_cylinder)
     monkeypatch.setattr(opt, 'calc_cylinder_objective_value', lambda candidate, **kwargs: candidate[0][0])
     monkeypatch.setattr(opt, 'calc_weight_cylinder', lambda candidate: candidate[0][0])
-    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, candidate: ('created', candidate))
+    monkeypatch.setattr(opt, 'create_new_cylinder_obj', lambda obj, candidate, **factors: ('created', candidate))
 
     result = opt.scipy_de_loop_cylinder(
         min_var,
