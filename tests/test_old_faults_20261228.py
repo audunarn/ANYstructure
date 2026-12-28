@@ -311,3 +311,50 @@ def test_keep_spacing_decides_the_spacing_bounds(application, keep):
     own = structure.Plate.get_s()
     expected = (own, own) if keep else (0.6, 0.8)
     assert (window.get_lower_bounds(structure)[0], window.get_upper_bounds(structure)[0]) == pytest.approx(expected)
+
+
+# -- 8. a resize of the main window only redraws -----------------------------------------------------------------------
+def _entries(app):
+    """Every input variable of the main window."""
+    import tkinter as tk
+    return {name: str(value.get()) for name, value in vars(app).items()
+            if isinstance(value, tk.Variable) and name.startswith('_new_')}
+
+
+def _click_on(app, line, monkeypatch):
+    """A left click on the middle of a line, as the user selects it."""
+    ends = [app.get_point_canvas_coord(f'point{point}') for point in app._line_dict[line]]
+    x, y = ((ends[0][i] + ends[1][i]) / 2 for i in (0, 1))
+    canvas = app._main_canvas
+    monkeypatch.setattr(canvas, 'winfo_pointerx', lambda: int(x) + canvas.winfo_rootx())
+    monkeypatch.setattr(canvas, 'winfo_pointery', lambda: int(y) + canvas.winfo_rooty())
+    app.button_1_click(types.SimpleNamespace(x=x, y=y))
+
+
+def _resize(app):
+    """What a resize of the window does 150 ms later."""
+    app._resize_after_id = app._parent.after(0, app._finish_resize)
+    app._parent.update()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('three_d', [False, True], ids=['2d', '3d'])
+def test_a_resize_keeps_what_is_typed_and_a_selection_still_loads(application, three_d, monkeypatch):
+    tk, app = application
+    app._new_show_prop_3d.set(three_d)
+    _click_on(app, 'line3', monkeypatch)
+    assert app._active_line == 'line3'
+    app._new_material_factor.set(1.07)
+    app._new_plate_thk.set(33)
+    app._new_stf_web_h.set(444)
+    app._new_sigma_x1.set(123)
+    app._new_field_len.set(3210)
+    typed = _entries(app)
+    _resize(app)
+    assert _entries(app) == typed
+    for line in ('line4', 'line3'):  # selecting loads the stored values of the line
+        _click_on(app, line, monkeypatch)
+        assert app._active_line == line
+        structure = app._line_to_struc[line][0]
+        assert app._new_material_factor.get() == structure.Plate.mat_factor
+        assert app._new_plate_thk.get() == pytest.approx(structure.Plate.get_pl_thk() * 1000)

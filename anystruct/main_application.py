@@ -3859,11 +3859,14 @@ class Application():
     def _finish_resize(self):
         self._resize_after_id = None
 
+        self._redrawing_only = True  # what the user has typed and not applied stays in the entries
         try:
             self.update_frame()
         except Exception:
             # Avoid crashing during early initialization.
             pass
+        finally:
+            self._redrawing_only = False
 
     def _apply_responsive_main_layout(self, width, height):
         """
@@ -12732,6 +12735,8 @@ class Application():
         '''
         Setting the properties in the entry fields to the specified values.
         '''
+        if getattr(self, '_redrawing_only', False):
+            return
         if line in self._line_to_struc:
             all_dict = self._line_to_struc[line][0].get_main_properties()
             main_dict = {}
