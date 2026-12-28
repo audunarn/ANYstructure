@@ -273,3 +273,26 @@ def test_a_second_identical_cylinder_run_gives_the_same_result(application):
     assert _stresses(window._opt_results[0]) == pytest.approx(first, rel=1e-12)
     assert [window._new_sasd.get(), window._new_smsd.get(), window._new_tTsd.get(), window._new_tQsd.get(),
             window._new_shsd.get()] == entered
+
+
+# -- 6. the pressure side of the single window -------------------------------------------------------------------------
+@pytest.mark.gui
+def test_the_pressure_side_starts_as_the_lines_own_and_has_effect(application):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    own = app._line_to_struc['line3'][0].get_main_properties()['main dict']['pressure side'][0]
+    assert window._new_pressure_side.get() == own
+    r4._set_bounds(window, 28)
+    factors = {}
+    for side in ('plate side', 'stiffener side'):
+        window._new_pressure_side.set(side)
+        window.run_optimizaion()
+        chosen = window._opt_results[0]
+        assert chosen.get_main_properties()['main dict']['pressure side'][0] == side
+        factors[side] = r4._accepted_uf(r4._accepted_checks(window._opt_results, chosen), r4.PRESCRIPTIVE)
+    assert factors['plate side'] != pytest.approx(factors['stiffener side'])
+    assert 'pressure side' in window._result_label.cget('text')
+    window.save_and_close()
+    line = app._line_to_struc['line3'][0]
+    assert line.get_main_properties()['main dict']['pressure side'][0] == 'stiffener side'
+    assert r4._main_uf(app, 'line3', r4.PRESCRIPTIVE) == pytest.approx(factors['stiffener side'], rel=1e-9)

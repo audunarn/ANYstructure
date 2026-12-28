@@ -299,7 +299,8 @@ class CreateOptimizeWindow():
         self._ent_trans_stress_low = tk.Entry(self._frame, textvariable=self._new_trans_stress_low, width=ent_w)
         self._ent_axial_stress = tk.Entry(self._frame, textvariable=self._new_axial_stress, width=ent_w)
         self._ent_design_pressure = tk.Entry(self._frame, textvariable=self._new_design_pressure, width=ent_w)
-        self._ent_design_pressure_side = tk.OptionMenu(self._frame, self._new_pressure_side, *('p', 's'))
+        self._ent_design_pressure_side = tk.OptionMenu(self._frame, self._new_pressure_side,
+                                                       *('both sides', 'plate side', 'stiffener side'))
         self._ent_shear_stress = tk.Entry(self._frame, textvariable=self._new_shear_stress, width=ent_w)
 
         start_x, start_y, dx, dy = 20, 100, 100, 40
@@ -582,7 +583,8 @@ class CreateOptimizeWindow():
         if self._has_girder:
             self._set_girder_iteration_bounds()
 
-        self._new_pressure_side.set('p')
+        # The line's own setting, so that nothing changes unless the user chooses another side.
+        self._new_pressure_side.set(self._initial_calc_obj.get_main_properties()['main dict']['pressure side'][0])
         self._new_width_lg.set(round(self._initial_calc_obj.Girder.girder_lg, 5) if self._has_girder else 10)
         self._new_span.set(round(self._initial_calc_obj.Plate.span, 5))
         self._new_algorithm.set('anysmart')
@@ -1247,6 +1249,7 @@ class CreateOptimizeWindow():
                  self._fatigue_pressure['p_int']['part']))
 
     def _prepare_structure_for_optimization(self):
+        self._initial_calc_obj._overpressure_side = self._new_pressure_side.get()  # the window's copy
         span = self._new_span.get()
         for part in (self._initial_calc_obj.Plate, self._initial_calc_obj.Stiffener, self._initial_calc_obj.Girder):
             if part is not None:  # SemiAnalytical and ML build their candidates from each part

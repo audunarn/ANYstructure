@@ -254,6 +254,9 @@ def return_changes(accepted, line, pressure=None, line_pressure=None):
     if accepted.Plate.mat_factor != line.Plate.mat_factor:
         lines.append(f'Return changes the material factor of the line from {line.Plate.mat_factor:g} to '
                      f'{accepted.Plate.mat_factor:g}.')
+    side, own_side = (getattr(panel, '_overpressure_side', None) for panel in (accepted, line))
+    if side != own_side:
+        lines.append(f'Return changes the pressure side of the line from {own_side} to {side}.')
     if pressure is not None and not math.isclose(pressure, line_pressure, rel_tol=1e-9, abs_tol=1e-12):
         lines.append(f'Optimised for {pressure * 1000:g} kPa. Return does not change the loads: the line has '
                      f'{line_pressure * 1000:g} kPa.')
