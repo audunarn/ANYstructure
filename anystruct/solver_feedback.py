@@ -2,6 +2,7 @@
 
 Nothing here changes a usage factor or a pass/fail decision.
 """
+import contextlib
 import functools
 import gc
 import math
@@ -457,10 +458,60 @@ def _is_closed(window):
         return True
 
 
+def _variables(value, depth=0):
+    """The Tk variables in a value of a window, also in lists and tuples of them."""
+    if isinstance(value, tk.Variable):
+        yield value
+    elif depth < 4 and isinstance(value, (list, tuple, dict)):
+        for item in (value.values() if isinstance(value, dict) else value):
+            yield from _variables(item, depth + 1)
+
+
+def _reader(value, error):
+    def read():
+        if error is not None:
+            raise type(error)(*error.args)
+        return value
+    return read
+
+
+@contextlib.contextmanager
+def frozen_inputs(window):
+    """
+    One snapshot of the inputs of a search, taken at its start: until the end, every Tk variable of the window and the
+    main window's material factor and method give the value they had then. Events are handled between the solves, so
+    the entries can be edited meanwhile; that is for the next run. The search writes an input it reads again with
+    set_input.
+    """
+    app = getattr(window, 'app', None)
+    found = [variable for value in list(vars(window).values()) for variable in _variables(value)]
+    found += [variable for variable in (getattr(app, name, None)
+                                        for name in ('_new_material_factor', '_new_buckling_method'))
+              if isinstance(variable, tk.Variable)]
+    frozen = list({id(variable): variable for variable in found}.values())
+    for variable in frozen:
+        try:
+            variable.get = _reader(variable.get(), None)
+        except (tk.TclError, ValueError) as error:  # an entry that holds no number: the search says so if it reads it
+            variable.get = _reader(None, error)
+    try:
+        yield
+    finally:
+        for variable in frozen:
+            del variable.get
+
+
+def set_input(variable, value):
+    """Set an input from within a search: the entry and the snapshot."""
+    variable.set(value)
+    if 'get' in vars(variable):
+        variable.get = _reader(type(variable).get(variable), None)
+
+
 def one_search(method):
     """
-    For the searches of the optimiser windows. While one runs, the Run, study and Return buttons are disabled and a
-    second search or a Return is refused (window._searching); a search that stops with an error leaves no result.
+    For the searches of the optimiser windows. While one runs, its inputs are those of its start (frozen_inputs), the
+    Run, study, Return and section file buttons are disabled and a second search or a Return is refused (window._searching); a search that stops with an error leaves no result.
     However it ends, the Run button gets back its text and state, and after an error also its colours.
     """
     @functools.wraps(method)
@@ -468,7 +519,8 @@ def one_search(method):
         if getattr(window, '_searching', False):
             return None
         buttons = [button for button in (getattr(window, name, None) for name in (
-            'run_button', 'close_and_save', 'cost_study_button', 'weight_weld_study_button')) if button is not None]
+            'run_button', 'close_and_save', 'cost_study_button', 'weight_weld_study_button', '_toggle_btn'))
+                   if button is not None]
         states = [button.cget('state') for button in buttons]
         run_button = getattr(window, 'run_button', None)
         look = {} if run_button is None else {name: run_button.cget(name) for name in ('text', 'relief', 'bg', 'fg')}
@@ -477,7 +529,8 @@ def one_search(method):
         try:
             for button in buttons:
                 button.config(state='disabled')
-            return method(window, *args, **kwargs)
+            with frozen_inputs(window):
+                return method(window, *args, **kwargs)
         except BaseException as error:
             if isinstance(error, WindowClosed) or (isinstance(error, Exception) and _is_closed(window)):
                 return None  # stopped by closing the window; the error is that of its widgets being gone

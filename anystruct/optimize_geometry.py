@@ -979,6 +979,8 @@ class CreateOptGeoWindow():
             return None
 
         if not load_pre:
+            # Of the start: points can be selected on the canvas while the search runs.
+            tot_len, frame_height, predefined = self.opt_get_length(), self.opt_get_distance(), self._filez
             min_var = self.get_lower_bounds()
             max_var = self.get_upper_bounds()
             deltas = self.get_deltas()
@@ -1004,9 +1006,9 @@ class CreateOptGeoWindow():
                                                       const_chk=contraints, pso_options=self.pso_parameters,
                                                       is_geometric=True, fatigue_obj=fatigue_objects,
                                                       fat_press_ext_int=fat_press_ext_int,
-                                                      min_max_span=min_max_span, tot_len=self.opt_get_length(),
-                                                      frame_height=self.opt_get_distance(), frame_distance=distances,
-                                                      predefined_stiffener_iter=self._filez,
+                                                      min_max_span=min_max_span, tot_len=tot_len,
+                                                      frame_height=frame_height, frame_distance=distances,
+                                                      predefined_stiffener_iter=predefined,
                                                       processes=self._new_processes.get(),
                                                       slamming_press=slamming_press, opt_girder_prop=opt_girder_prop,
                                                       fdwn=self._new_fdwn.get(), fup=self._new_fup.get(),
@@ -1039,9 +1041,9 @@ class CreateOptGeoWindow():
                                                   const_chk=contraints, pso_options=self.pso_parameters,
                                                   is_geometric=True, fatigue_obj=fatigue_objects,
                                                   fat_press_ext_int=fat_press_ext_int,
-                                                  min_max_span=min_max_span, tot_len=self.opt_get_length(),
-                                                  frame_height=self.opt_get_distance(), frame_distance=distances,
-                                                  predefined_stiffener_iter=self._filez,
+                                                  min_max_span=min_max_span, tot_len=tot_len,
+                                                  frame_height=frame_height, frame_distance=distances,
+                                                  predefined_stiffener_iter=predefined,
                                                   processes=self._new_processes.get(),
                                                   slamming_press=slamming_press, opt_girder_prop=opt_girder_prop,
                                                   fdwn=self._new_fdwn.get(), fup=self._new_fup.get(),
@@ -1290,7 +1292,7 @@ class CreateOptGeoWindow():
         Return a numpy array of the deltas.
         :return:
         '''
-        return np.array([float(self._ent_delta_spacing.get()) / 1000, float(self._new_delta_pl_thk.get()) / 1000,
+        return np.array([float(self._new_delta_spacing.get()) / 1000, float(self._new_delta_pl_thk.get()) / 1000,
                          float(self._new_delta_web_h.get()) / 1000, float(self._new_delta_web_thk.get()) / 1000,
                          float(self._new_delta_fl_w.get()) / 1000, float(self._new_delta_fl_thk.get()) / 1000])
 
