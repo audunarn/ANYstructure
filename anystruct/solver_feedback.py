@@ -413,6 +413,8 @@ def one_search(method):
         except BaseException:
             if hasattr(window, '_opt_results'):
                 window._opt_results = type(window._opt_results)()
+            if hasattr(window, '_geo_results'):
+                window._geo_results = None
             raise
         finally:
             try:

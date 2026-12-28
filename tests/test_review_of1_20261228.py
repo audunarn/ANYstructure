@@ -142,3 +142,31 @@ def test_a_usage_factor_that_is_not_there_is_said(passes, value, text):
     from anystruct import solver_feedback
     assert text in solver_feedback.usage_text(value, passes)
 
+# -- 4. the span window runs one search at a time --------------------------------------------------------------------
+@pytest.mark.gui
+def test_the_span_window_runs_no_queued_second_search(application, monkeypatch, tmp_path):
+    from anystruct import optimize_geometry
+
+    tk, app = application
+    window = optimize_geometry.CreateOptGeoWindow(tk.Toplevel(app._parent), app)
+    window._show_weight_figure = lambda *args: None
+    window._active_points = ['point1', 'point4', 'point8', 'point5']
+    r3._no_buckling(window)
+    r3._set_bounds(window, 24)
+    window._new_opt_span_min.set(3)
+    window._new_opt_span_max.set(4)
+    monkeypatch.chdir(tmp_path)
+    states, original = [], op.run_optmizataion
+
+    def run(*args, **kwargs):
+        states.append(str(window.run_button.cget('state')))
+        if len(states) == 1:
+            window.run_button.invoke()
+            window.run_optimizaion()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(op, 'run_optmizataion', run)
+    window.run_optimizaion()
+    assert states == ['disabled']
+    assert str(window.run_button.cget('state')) == 'normal'
+
