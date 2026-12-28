@@ -590,6 +590,8 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
                     deltas[idx],
                     predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
                 )
+        if idx == 3:
+            structure_to_check = _with_frame_pitch(structure_to_check, initial_structure_obj)
         combs.append(structure_to_check)
 
     final_comb = list()
@@ -1099,6 +1101,8 @@ def _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structu
                     predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
                 )
 
+        if idx == 3:
+            structure_to_check = _with_frame_pitch(structure_to_check, initial_structure_obj)
         component_candidates.append(list(structure_to_check))
 
     return component_candidates
@@ -2929,7 +2933,7 @@ def calc_weld_consumable_cylinder(x, density=7850.0, weld_area_factor=0.5,
     except Exception:
         return float('inf')
     shell_thk = _safe_float(shell[0]); radius = _safe_float(shell[1])
-    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(shell[3])
+    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(_heavy_frame_pitch(x))
     cylinder_length = _safe_float(shell[4])
     if shell_thk <= 0.0 or radius <= 0.0 or cylinder_length <= 0.0:
         return float('inf')
@@ -2987,7 +2991,7 @@ def calc_weld_length_cylinder(x, include_web_to_flange=False):
         return float('inf')
 
     shell_thk = _safe_float(shell[0]); radius = _safe_float(shell[1])
-    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(shell[3])
+    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(_heavy_frame_pitch(x))
     cylinder_length = _safe_float(shell[4])
     if shell_thk <= 0.0 or radius <= 0.0 or cylinder_length <= 0.0:
         return float('inf')
@@ -3173,13 +3177,30 @@ def cylinder_x(obj):
         first = [shell.thk, shell.radius, shell.dist_between_rings, shell.length_of_shell, shell.tot_cyl_length,
                  np.nan, np.nan, np.nan]
 
-    def stiffener(part):
+    def stiffener(part, spacing=None):
         if part is None:
             return [0] * 8
-        return [part.spacing / 1000, np.nan, part.hw / 1000, part.tw / 1000, part.b / 1000, part.tf / 1000, np.nan,
-                part.stiffener_type]
+        return [part.spacing / 1000 if spacing is None else spacing, np.nan, part.hw / 1000, part.tw / 1000,
+                part.b / 1000, part.tf / 1000, np.nan, part.stiffener_type]
 
-    return [first, stiffener(obj.LongStfObj), stiffener(obj.RingStfObj), stiffener(obj.RingFrameObj)]
+    return [first, stiffener(obj.LongStfObj), stiffener(obj.RingStfObj),
+            stiffener(obj.RingFrameObj, obj.length_between_girders or 0)]
+
+
+def _heavy_frame_pitch(x):
+    '''
+    The pitch [m] of the heavy ring frames of a candidate: its own (the length between girders, x[3][0]), and the shell
+    length L if none is given. As for the ring stiffeners, the number of frames is length / pitch, not rounded and
+    with no extra frame at the ends.
+    '''
+    pitch = _candidate_float(x[3], 0)
+    return pitch if pitch > 0 else x[0][3]
+
+
+def _with_frame_pitch(candidates, cylinder):
+    '''The ring frame candidates with the pitch of the cylinder's heavy frames (the bounds hold none).'''
+    pitch = cylinder.length_between_girders or 0
+    return [(pitch,) + tuple(item[1:]) if any(item[2:6]) else item for item in candidates]
 
 
 def calc_weight_cylinder(x):
@@ -3220,7 +3241,7 @@ def calc_weight_cylinder(x):
     else:
         ring_stf_tot_vol = 0
     if sum(x[3][0:6]) != 0:
-        num_ring_girder = shell_length / x[0][3]
+        num_ring_girder = shell_length / _heavy_frame_pitch(x)
         ring_frame_volume = math.pi * (math.pow(representative_radius, 2) -
                                        math.pow(representative_radius - x[3][2], 2)) * x[3][3] + \
                             2 * math.pi * (representative_radius - x[3][2]) * x[3][4] * x[3][5]

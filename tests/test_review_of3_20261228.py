@@ -120,3 +120,99 @@ def test_edits_and_selection_during_a_run_change_nothing(application, kind, monk
     got = _record(tk, app, kind, True, monkeypatch, tmp_path)
     assert len(wanted[0]) >= 1
     assert got == wanted
+
+
+# -- 2. heavy ring frames are counted with their own pitch ------------------------------------------------------------
+DENSITY = 7850
+
+
+def _hand_weight(cylinder):
+    """
+    Weight [kg] counted by hand. Ring stiffeners and frames: length / pitch of each (not rounded, no extra ring at the
+    ends), with the pitch of the heavy frames being the length between girders, or the shell length L if none is given.
+    """
+    shell = cylinder.ShellObj
+    if cylinder.geometry == 9:
+        length = math.hypot(shell.cone_length, shell.cone_r2 - shell.cone_r1)
+        radius = (shell.cone_r1 + shell.cone_r2) / 2
+        ring_pitch = frame_pitch = shell.cone_equivalent_length()
+    else:
+        length, radius = shell.tot_cyl_length, shell.radius
+        ring_pitch, frame_pitch = shell.dist_between_rings, shell.length_of_shell
+    frame_pitch = cylinder.length_between_girders or frame_pitch
+
+    def ring(part):
+        hw, tw, b, tf = (getattr(part, name) / 1000 for name in ('hw', 'tw', 'b', 'tf'))
+        return math.pi * (radius ** 2 - (radius - hw) ** 2) * tw + 2 * math.pi * (radius - hw) * b * tf
+
+    volume = 2 * math.pi * radius * shell.thk * length
+    part = cylinder.LongStfObj
+    if part is not None:
+        area = (part.hw * part.tw + part.b * part.tf) / 1e6
+        volume += 2 * math.pi * radius / (part.spacing / 1000) * area * length
+    if cylinder.RingStfObj is not None:
+        volume += length / ring_pitch * ring(cylinder.RingStfObj)
+    if cylinder.RingFrameObj is not None:
+        volume += length / frame_pitch * ring(cylinder.RingFrameObj)
+    return volume * DENSITY
+
+
+def _kind(tk, app, domain, pitch=2500):
+    for part in ('stf', 'frame'):
+        getattr(app, f'_new_shell_ring_{part}_hw').set(500)
+        getattr(app, f'_new_shell_ring_{part}_tw').set(30)
+    app._new_shell_ring_frame_length_between_girders.set(pitch)
+    app._new_shell_dist_rings.set(5000)
+    app._new_shell_length.set(5000)
+    app._new_shell_tot_length.set(20000)
+    r4._cylinder_line(app, domain)
+    return app._line_to_struc['line3'][5]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('domain', of2.KINDS)
+def test_the_weight_of_every_cylinder_kind_is_that_of_a_hand_count(application, domain):
+    tk, app = application
+    cylinder = _kind(tk, app, domain)
+    assert op.calc_weight_cylinder(op.cylinder_x(cylinder)) == pytest.approx(_hand_weight(cylinder), rel=1e-12)
+    cylinder.length_between_girders = None  # not given: the shell length L
+    assert op.calc_weight_cylinder(op.cylinder_x(cylinder)) == pytest.approx(_hand_weight(cylinder), rel=1e-12)
+
+
+ORTHOGONAL = 'Orthogonally Stiffened shell (Force input)'
+
+
+@pytest.mark.gui
+def test_the_weld_of_the_heavy_frames_is_counted_with_their_pitch(application):
+    tk, app = application
+    cylinder = _kind(tk, app, ORTHOGONAL)
+    length = {}
+    for pitch in (2.5, 5.0):
+        cylinder.length_between_girders = pitch
+        length[pitch] = op.calc_weld_length_cylinder(op.cylinder_x(cylinder))
+    # 4 more frames at 2.5 m than at 5 m in 20 m, each two weld lines around the shell
+    assert length[2.5] - length[5.0] == pytest.approx(4 * 2 * 2 * math.pi * cylinder.ShellObj.radius, rel=1e-12)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('algorithm', ['anysmart cylinder', 'scipy_de cylinder'])
+def test_the_search_weighs_the_heavy_frames_with_their_pitch(application, algorithm, monkeypatch):
+    tk, app = application
+    _kind(tk, app, ORTHOGONAL)
+    window = r4._cylinder_window(tk, app, True)
+    of2._one_candidate(window, 40)
+    window._new_algorithm.set(algorithm)
+    window._new_algorithm_random_trials.set(20)
+    for entry in (window._new_sasd, window._new_smsd, window._new_tTsd, window._new_tQsd, window._new_shsd,
+                  window._new_design_pressure):
+        entry.set(entry.get() * 0.5)
+    pitches, original = [], op.calc_weight_cylinder
+
+    def weigh(x):
+        if sum(x[3][2:6]) != 0:
+            pitches.append(x[3][0])
+        return original(x)
+
+    monkeypatch.setattr(op, 'calc_weight_cylinder', weigh)
+    window.run_optimizaion()
+    assert pitches and set(pitches) == {2.5}
