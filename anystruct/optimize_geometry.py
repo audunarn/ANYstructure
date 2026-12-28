@@ -14,6 +14,7 @@ from tkinter import filedialog
 from matplotlib import pyplot as plt
 
 try:
+    from anystruct import solver_feedback
     import anystruct.main_application
     import anystruct.optimize as op
     import anystruct.example_data as test
@@ -23,6 +24,7 @@ try:
     import anystruct.calc_structure
     from anystruct.helper import *
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     import ANYstructure.anystruct.main_application
     import ANYstructure.anystruct.optimize as op
     import ANYstructure.anystruct.example_data as test
@@ -1076,8 +1078,24 @@ class CreateOptGeoWindow():
 
         save_file, xplot, yplot = self.draw_result_text(self._geo_results, save_to_file=filename)
         self.draw_select_canvas(opt_results=self._geo_results, save_file=save_file)
+        self._show_confidence()
 
         self._show_weight_figure(xplot, yplot)
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panels of every field division, on the window.'''
+        panels = []
+        if self._new_check_buckling_semi_analytical.get():
+            for fields, result in self._geo_results.items():
+                for number, field in enumerate(result[1], start=1):
+                    chosen = None if field[0] is None else field[0]
+                    chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+                    if chosen is not None:
+                        pressure = getattr(chosen, 'optimization_lateral_pressure', None)  # MPa
+                        panels.append((f'{len(result[1])} plate fields, field {number}: ', copy.deepcopy(chosen),
+                                       None if pressure is None else pressure * 1000))
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, relx=1.0, rely=1.0, x=-10, y=-10, anchor='se', width=760)
 
     def opt_get_fractions(self):
         ''' Finding initial number of fractions '''

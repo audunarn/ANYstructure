@@ -5,10 +5,12 @@ from tkinter.ttk import Progressbar
 from tkinter import messagebox
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import Pool, cpu_count
+import copy
 import os
 import numpy as np
 
 try:
+    from anystruct import solver_feedback
     import anystruct.main_application
     import anystruct.optimize as op
     import anystruct.example_data as test
@@ -19,6 +21,7 @@ try:
     from anystruct.helper import *
     import anystruct.optimize as opt
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     import ANYstructure.anystruct.main_application
     import ANYstructure.anystruct.optimize as op
     import ANYstructure.anystruct.example_data as test
@@ -923,6 +926,21 @@ class CreateOptimizeMultipleWindow():
         self.progress_bar.stop()
         self.run_button.config(bg='green')
         self.draw_properties()
+        self._show_confidence()
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panels, next to the run button.'''
+        panels = []
+        if self._new_check_semi_analytical_buckling.get():
+            for line, result in self._opt_results.items():
+                chosen = None if result is None else result[0]
+                chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+                if chosen is not None:
+                    # The optimiser windows hold the pressure in MPa.
+                    panels.append((f'{line}: ', copy.deepcopy(chosen),
+                                   self.get_pressure_input(line)['lateral pressure'] * 1000))
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, x=1120, y=195, width=620)
 
     def opt_harmonizer_historic(self):
         # getting all acceptable solutions.
@@ -1082,7 +1100,9 @@ class CreateOptimizeMultipleWindow():
                                                         fat_obj.get_fatigue_properties(), fdwn=fdwn, fup=fup)
                 self._opt_results[line][0] = [
                     calc.AllStructure(Plate=calc_object_pl[0], Stiffener=calc_object_stf[0], Girder=None,
-                                      main_dict=chk_calc_obj.get_main_properties()['main dict']),
+                                      main_dict=solver_feedback.with_own_beta(
+                                          chk_calc_obj.get_main_properties()['main dict'],
+                                          line_structure_obj.get_main_properties()['main dict'])),
                     calc_object_pl[1]]
 
                 self._update_harmonized_fatigue_result(line, this_x)
@@ -1167,8 +1187,10 @@ class CreateOptimizeMultipleWindow():
                 calc_object_pl = op.create_new_calc_obj(line_structure_obj.Stiffener, harmonized_x)
                 self._opt_results[line][0] = [calc.AllStructure(Plate=calc_object_pl[0], Stiffener=calc_object_stf[0],
                                                                 Girder=None,
-                                                                main_dict=chk_calc_obj.get_main_properties()[
-                                                                    'main dict']),
+                                                                main_dict=solver_feedback.with_own_beta(
+                                                                    chk_calc_obj.get_main_properties()['main dict'],
+                                                                    line_structure_obj.get_main_properties()[
+                                                                        'main dict'])),
                                               calc_object_pl[1]]
 
                 self._update_harmonized_fatigue_result(line, harmonized_x)

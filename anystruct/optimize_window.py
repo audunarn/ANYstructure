@@ -2,13 +2,14 @@
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
-import time, os, datetime
+import copy, time, os, datetime
 from tkinter import messagebox
 from tkinter import ttk
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import cpu_count
 
 try:
+    from anystruct import solver_feedback
     from anystruct.calc_structure import CalcScantlings, AllStructure
     import anystruct.example_data as test
     import anystruct.example_data as ex
@@ -17,6 +18,7 @@ try:
     import anystruct.ml_models as ml_models
     import anystruct.optimize as op
 except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
     from ANYstructure.anystruct.calc_structure import CalcScantlings, AllStructure
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.example_data as ex
@@ -1310,6 +1312,7 @@ class CreateOptimizeWindow():
         self._opt_actual_running_time.update()
         t_start = time.time()
         self._opt_results, self._opt_runned = (), False
+        solver_feedback.show_optimised_confidence(self, op.semi_analytical, [])
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
                                self._new_maxiter.get(), self._new_minstep.get(), self._new_minfunc.get())
@@ -1512,6 +1515,7 @@ class CreateOptimizeWindow():
         self._opt_actual_running_time.update()
         t_start = time.time()
         self._opt_results, self._opt_runned = (), False
+        solver_feedback.show_optimised_confidence(self, op.semi_analytical, [])
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
                                self._new_maxiter.get(), self._new_minstep.get(), self._new_minfunc.get())
@@ -1582,6 +1586,7 @@ class CreateOptimizeWindow():
                 self._new_opt_girder_fl_w.set(round(self._opt_results[0].Girder.get_fl_w(), 5))
                 self._new_opt_girder_fl_thk.set(round(self._opt_results[0].Girder.get_fl_thk(), 5))
             self.draw_properties()
+            self._show_confidence()
         else:
             messagebox.showinfo(title='Nothing found', message='No better alternatives found. Modify input.\n'
                                                                'There may be no alternative that is acceptable.\n')
@@ -1590,6 +1595,15 @@ class CreateOptimizeWindow():
         self.run_button.config(fg='yellow')
         self.run_button.config(text='RUN OPTIMIZATION')
         self.run_button.config(relief="raised")
+
+    def _show_confidence(self):
+        '''Low confidence of the chosen panel, next to the result.'''
+        panels = []
+        if self._new_check_buckling_semi_analytical.get() and self._opt_results and self._opt_results[0] is not None:
+            # The optimiser windows hold the pressure in MPa.
+            panels = [('', copy.deepcopy(self._opt_results[0]), self._new_design_pressure.get() * 1000)]
+        return solver_feedback.show_optimised_confidence(
+            self, op.semi_analytical, panels, in_=self._result_label, relx=0, rely=1.0, anchor='nw', width=780)
 
     def _get_weld_study_bias_values(self):
         try:

@@ -21,6 +21,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+try:
+    from anystruct import solver_feedback
+except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
+
 
 Point3D = tuple[float, float, float]
 Vector3D = tuple[float, float, float]
@@ -225,6 +230,16 @@ class FeaBucklingSession:
     frd_summary: dict[str, Any] | None = None
     diagnostics: tuple[str, ...] = ()
     active_load_case: int | None = None
+
+    def __post_init__(self) -> None:
+        low = [
+            panel.field_id for panel in self.panels
+            if ((panel.buckling_result or {}).get("result") or {}).get("confidence") == "low"
+        ]
+        if low:
+            note = (f"LOW CONFIDENCE in the SemiAnalytical usage factor of {len(low)} panel(s), see the panel "
+                    f"details: {', '.join(map(str, low[:20]))}{' ...' if len(low) > 20 else ''}")
+            object.__setattr__(self, "diagnostics", tuple(self.diagnostics) + (note,))
 
     @property
     def load_cases(self) -> tuple[int, ...]:
@@ -891,6 +906,9 @@ def format_panel_buckling_details(panel: Any, uf_basis: str | None = None) -> st
     if failed_check:
         lines.append(f"SEPARATE CHECK FAILED: {failed_check}")
     result = result_record.get("result")
+    if isinstance(result, dict):
+        lines.extend(solver_feedback.confidence_lines(result.get("confidence") == "low",
+                                                      result.get("confidence_reasons") or []))
     if isinstance(result, dict) and result:
         lines.append("")
         lines.append("Calculated usage factors and results:")

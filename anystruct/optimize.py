@@ -1317,6 +1317,9 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                                      builtup_stiffener=builtup_stiffener, weld_metric=weld_metric,
                                      cost_factors=cost_factors)
 
+        if opt_obj and opt_obj[0] is not None:
+            # Kept for the confidence check of the chosen panel; the field pressures are not otherwise returned.
+            opt_obj[0].optimization_lateral_pressure = lat_press
         all_obj.append(opt_obj)
         idx += 1
 

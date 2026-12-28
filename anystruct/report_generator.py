@@ -1,5 +1,6 @@
 #Making reports for the project
 
+import textwrap
 import time
 from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import Spacer
@@ -24,11 +25,31 @@ try:
     import anystruct.helper as hlp
     import anystruct.line_structure as line_structure
     from anystruct.semianalytical_design import design_usage_note
+    from anystruct import solver_feedback
 except ModuleNotFoundError:
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.line_structure as line_structure
     from ANYstructure.anystruct.semianalytical_design import design_usage_note
+    from ANYstructure.anystruct import solver_feedback
+
+
+def highest_buckling_utilization(buckling):
+    '''Largest prescriptive usage factor. 'Local buckling' holds dimensions and texts, not usage factors.'''
+    utilizations = list()
+    for key, val in buckling.items():
+        if key == 'Local buckling':
+            continue
+        for uf in val.values():
+            utilizations.extend(uf if isinstance(uf, (list, tuple)) else [uf])
+    return max(utilizations)
+
+
+def semi_analytical_warning_lines(semi_analytical):
+    '''Warning lines for a SemiAnalytical result state; none unless the confidence is low.'''
+    lines = solver_feedback.confidence_lines(semi_analytical.get('low confidence'),
+                                             semi_analytical.get('confidence_reasons', []))
+    return [part for line in lines for part in textwrap.wrap(line, 150, subsequent_indent='  ')]
 
 
 def create_report(input_data):
@@ -263,14 +284,9 @@ class LetterMaker(object):
                     if self.data.buckling_method == 'DNV-RP-C201 - prescriptive':
                         textobject.setFillColor('red') if result_state['colors'][line]['buckling'] == 'red' \
                             else textobject.setFillColor('black')
-                        buc_util = list()
-                        for key, val in result_state['buckling'][line].items():
-                            for uf in val.values():
-                                if type(uf) == list:
-                                    buc_util.append(uf[0])
-                                    buc_util.append(uf[1])
-                                else:
-                                    buc_util.append(uf)
+                        buc_util = [highest_buckling_utilization(result_state['buckling'][line])]
+                        textobject.textLine('Torsional buckling beta used: ' +
+                                            solver_feedback.beta_used_text(result_state['buckling'][line]))
 
                         textobject.textLine('Highest buckling utilization DNV-RP-C203: '+
                                             str(round(max(buc_util),2))+
@@ -311,6 +327,9 @@ class LetterMaker(object):
                             )
                             textobject.setFillColor('black')
                             textobject.textLine('SemiAnalytical UF acceptance limit: <= 1.00')
+                            textobject.setFillColor('darkorange')
+                            for warning in semi_analytical_warning_lines(semi_analytical):
+                                textobject.textLine(warning)
                         else:
                             textobject.setFillColor('red')
                             textobject.textLine(
@@ -537,8 +556,10 @@ class LetterMaker(object):
 
                     method = line_plate.get_puls_method()
                     method = 'ultimate' if str(method).lower() in ['2', 'ultimate'] else 'buckling'
+                    low = self.data.buckling_method == 'SemiAnalytical S3/U3' and \
+                        all_line_data.get('SemiAnalytical', {}).get(line, {}).get('low confidence')
                     try:
-                        self.c.setStrokeColor(colors[line][method])
+                        self.c.setStrokeColor(solver_feedback.shown_color(colors[line][method], low))
                     except KeyError:
                         self.c.setStrokeColor('black')
 
@@ -566,7 +587,9 @@ class LetterMaker(object):
                 elif self.data.buckling_method == 'SemiAnalytical S3/U3':
                     puls_method = line_plate.get_puls_method()
                     puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
-                    self.c.setStrokeColor(all_line_data.get('SemiAnalytical colors', {}).get(line, {}).get(puls_method, 'black'))
+                    self.c.setStrokeColor(solver_feedback.shown_color(
+                        all_line_data.get('SemiAnalytical colors', {}).get(line, {}).get(puls_method, 'black'),
+                        all_line_data.get('SemiAnalytical', {}).get(line, {}).get('low confidence')))
                 elif self.data.buckling_method == 'ML-Numeric (PULS based)':
                     puls_method = line_plate.get_puls_method()
                     puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
