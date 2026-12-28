@@ -5,6 +5,7 @@ import time
 import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from anystruct.api import FlatStru
@@ -138,6 +139,25 @@ def test_fe_session_names_the_low_confidence_panels():
     session = fe_plate_fields.FeaBucklingSession(inp_path='', frd_path=None, model=None, fields=(), panels=panels)
     assert len(session.diagnostics) == 1
     assert '1 panel(s)' in session.diagnostics[0] and session.diagnostics[0].endswith('F1')
+
+
+# -- the second solve with fy / gamma_M in the optimiser ------------------------------------------------------------
+def test_optimiser_does_not_repeat_the_design_yield_solve(monkeypatch):
+    from anystruct import optimize as op
+
+    calls = []
+    real = op._solve_semi_analytical_uf
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    structure = _flat(pressure=0.02)._FlatStructure
+    once = real([structure, None], 20.0, 0.87, None, None)
+    assert once[2] == 1 and min(once[0:2]) < once[3], 'the old code would have solved this candidate twice'
+    monkeypatch.setattr(op, '_solve_semi_analytical_uf', counting)
+    assert np.array_equal(op._predict_semi_analytical_uf([structure, None], 20.0), once)
+    assert len(calls) == 1
 
 
 # -- torsional beta -------------------------------------------------------------------------------------------------

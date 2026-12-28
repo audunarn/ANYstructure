@@ -18,11 +18,13 @@ try:
     import anystruct.helper as hlp
     import anystruct.calculate_semianalytical as semi_analytical
     from anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from anystruct.solver_feedback import solver_has_design_yield
 except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.calculate_semianalytical as semi_analytical
     from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from ANYstructure.anystruct.solver_feedback import solver_has_design_yield
 
 
 DEFAULT_USE_SEMIANALYTICAL_SPEED_STAGING = True
@@ -1898,6 +1900,8 @@ def _predict_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87,
         return [_solve_semi_analytical_uf(item, press, 1.0, selected_method, cache) for item, press in rows]
 
     vector = _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance, selected_method, cache)
+    if solver_has_design_yield(semi_analytical):
+        return np.asarray(vector, dtype=float)
     return _with_design_yield_usage([(calc_object, lat_press)], [vector], predict)[0]
 
 
@@ -1913,7 +1917,10 @@ def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
         return [_solve_semi_analytical_uf(item, press, acceptance, cache=cache) for item, press in rows]
 
     rows = [(calc_object, lat_press) for calc_object, _x, lat_press in to_run]
-    return _with_design_yield_usage(rows, predict(rows, default_acceptance), predict)
+    vectors = predict(rows, default_acceptance)
+    if solver_has_design_yield(semi_analytical):
+        return np.array(vectors, dtype=float)
+    return _with_design_yield_usage(rows, vectors, predict)
 
 
 def _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
