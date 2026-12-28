@@ -837,6 +837,7 @@ class CreateOptimizeMultipleWindow():
                 'slamming pressure': slamming_pressure, 'fatigue object': fat_obj}
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self):
         '''
         Function when pressing the optimization botton inside this window.
@@ -2056,6 +2057,8 @@ class CreateOptimizeMultipleWindow():
         Save and close
         :return:
         '''
+        if getattr(self, '_searching', False):
+            return  # a search is running; its result is not there yet
         if __name__ == '__main__':
             self._frame.destroy()
             return

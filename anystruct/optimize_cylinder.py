@@ -839,6 +839,7 @@ class CreateOptimizeCylinderWindow():
         tk.Button(cost_window, text='Cancel', command=cost_window.destroy, bg='white') \
             .place(x=220, y=110, width=90)
 
+    @solver_feedback.one_search
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
         self.cost_study_button.config(state=tk.DISABLED)
@@ -1009,6 +1010,7 @@ class CreateOptimizeCylinderWindow():
         table_frame.rowconfigure(0, weight=1)
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self):
         '''
         function for button
@@ -1241,6 +1243,7 @@ class CreateOptimizeCylinderWindow():
                 fg='red',
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
+    @solver_feedback.one_search
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
@@ -1603,6 +1606,8 @@ class CreateOptimizeCylinderWindow():
         Save and close
         :return:
         '''
+        if getattr(self, '_searching', False):
+            return  # a search is running; its result is not there yet
 
         if __name__ == '__main__':
             self._frame.destroy()

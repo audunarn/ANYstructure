@@ -17,6 +17,7 @@ from tests import test_review_r4_20261228 as r4
 
 application = r4.application  # the real application with the example project, messages collected
 BUCKLING = (False, False, False, True) + (False,) * 6
+DOMAIN = 'Longitudinal Stiffened shell  (Force input)'  # a cylinder
 
 
 # -- 1. the chosen stress scaling factors -----------------------------------------------------------------------------
@@ -143,3 +144,92 @@ def test_return_asks_nothing_when_the_panel_also_passes_the_lines_own_pressure(a
     questions = _answers(monkeypatch, tk, False)
     window.save_and_close()
     assert not questions and app._line_to_struc['line3'][0].Plate.get_pl_thk() == pytest.approx(0.028)
+
+
+# -- 3. nothing is returned while a search runs -----------------------------------------------------------------------
+def _press_during(window, method_name, monkeypatch):
+    """Press Return and Run, and call Return, in the middle of the search."""
+    pressed = []
+    original = getattr(window, method_name)
+
+    def run(*args, **kwargs):
+        if pressed:  # a Run that got through: once is enough
+            pressed.append(('run again', 'run again'))
+            return original(*args, **kwargs)
+        pressed.append((str(window.run_button.cget('state')), str(window.close_and_save.cget('state'))))
+        window.close_and_save.invoke()
+        window.run_button.invoke()
+        window.save_and_close()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(window, method_name, run)
+    return pressed
+
+
+def _check_nothing_returned(tk, app, window, pressed, before):
+    assert pressed and set(pressed) == {('disabled', 'disabled')}
+    assert window._frame.winfo_exists() and r4._model(app) == before
+    assert str(window.run_button.cget('state')) == 'normal' == str(window.close_and_save.cget('state'))
+
+
+@pytest.mark.gui
+def test_the_single_window_returns_nothing_while_it_searches(application, monkeypatch):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    window.run_optimizaion()  # a first result, which the second run must not leave to be returned
+    before = r4._model(app)
+    pressed = _press_during(window, '_run_optimizer_with_weld_bias', monkeypatch)
+    window.run_optimizaion()
+    assert len(pressed) == 1
+    _check_nothing_returned(tk, app, window, pressed, before)
+
+
+@pytest.mark.gui
+def test_a_search_that_stops_with_an_error_leaves_no_result(application, monkeypatch):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    window.run_optimizaion()
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('stopped')
+
+    monkeypatch.setattr(window, '_run_optimizer_with_weld_bias', fail)
+    with pytest.raises(RuntimeError):
+        window.run_optimizaion()
+    assert not window._opt_results
+    assert str(window.run_button.cget('state')) == 'normal'
+
+
+@pytest.mark.gui
+def test_the_multiple_window_returns_nothing_while_it_searches(application, monkeypatch):
+    tk, app = application
+    before = r4._model(app)
+    window = r4._multiple(tk, app, ['line3', 'line4'], r4.PRESCRIPTIVE, True, False)
+    pressed = []
+    original = op.run_optmizataion
+
+    def run(*args, **kwargs):
+        pressed.append((str(window.run_button.cget('state')), str(window.close_and_save.cget('state'))))
+        window.close_and_save.invoke()
+        window.save_and_close()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(op, 'run_optmizataion', run)
+    window.run_optimizaion()
+    assert len(pressed) == 2
+    _check_nothing_returned(tk, app, window, pressed, before)
+
+
+@pytest.mark.gui
+def test_the_cylinder_window_returns_nothing_while_it_searches(application, monkeypatch):
+    tk, app = application
+    r4._cylinder_line(app, DOMAIN)
+    window = r4._cylinder_window(tk, app, True)
+    r4._single_candidate(window, 40)
+    window.run_optimizaion()
+    before = r4._model(app)
+    pressed = _press_during(window, '_run_optimizer_with_weld_bias', monkeypatch)
+    window.run_optimizaion()
+    _check_nothing_returned(tk, app, window, pressed, before)

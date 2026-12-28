@@ -6,6 +6,7 @@ import functools
 import gc
 import math
 import threading
+import tkinter as tk
 
 import anybuckling.helpers as _helpers
 
@@ -316,6 +317,41 @@ def show_optimised_confidence(window, solver, panels, not_checked='', **place):
         return None
     show('Checking the confidence of the chosen panel(s) ...')
     return run_in_background(window._frame, lambda: optimised_panels_text(solver, panels), show)
+
+
+def one_search(method):
+    """
+    For the searches of the optimiser windows. While one runs, the Run, study and Return buttons are disabled and a
+    second search or a Return is refused (window._searching); a search that stops with an error leaves no result.
+    """
+    @functools.wraps(method)
+    def run(window, *args, **kwargs):
+        if getattr(window, '_searching', False):
+            return None
+        buttons = [button for button in (getattr(window, name, None) for name in (
+            'run_button', 'close_and_save', 'cost_study_button', 'weight_weld_study_button')) if button is not None]
+        states = [button.cget('state') for button in buttons]
+        window._searching = True
+        try:
+            for button in buttons:
+                button.config(state='disabled')
+            return method(window, *args, **kwargs)
+        except BaseException:
+            if hasattr(window, '_opt_results'):
+                window._opt_results = type(window._opt_results)()
+            raise
+        finally:
+            try:
+                frame = getattr(window, '_frame', None)
+                if frame is not None:
+                    frame.update()  # clicks made during the search meet buttons that are still disabled
+                for button, state in zip(buttons, states):
+                    button.config(state=state)
+            except tk.TclError:
+                pass  # the window was closed
+            finally:
+                window._searching = False
+    return run
 
 
 def errors_shown(title):
