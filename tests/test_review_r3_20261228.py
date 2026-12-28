@@ -477,3 +477,26 @@ def test_the_cylinder_optimiser_window_works_on_copies(application):
     window._prepare_cylinder_for_optimization()
     assert _model(app) == before
     window._frame.destroy()
+
+
+@pytest.mark.gui
+def test_the_span_optimiser_window_does_not_change_the_model(application, monkeypatch, tmp_path):
+    from anystruct import optimize_geometry
+
+    tk, app = application
+    before = _model(app)
+    window = optimize_geometry.CreateOptGeoWindow(tk.Toplevel(app._parent), app)
+    window._show_weight_figure = lambda *args: None
+    window._active_points = ['point1', 'point4', 'point8', 'point5']
+    _no_buckling(window)
+    window._new_check_shear_area.set(True)
+    _set_bounds(window, 24)
+    window._new_opt_span_min.set(3)
+    window._new_opt_span_max.set(4)
+    saved = tmp_path / 'span.txt'
+    monkeypatch.setattr(optimize_geometry.filedialog, 'asksaveasfile', lambda **kwargs: open(saved, 'w'))
+    window.run_optimizaion(save_results=True)
+    assert _model(app) == before
+    assert 'Shear area NOT checked' in saved.read_text()
+    assert 'Shear area NOT checked' in window._confidence_label.cget('text')
+    window._frame.destroy()
