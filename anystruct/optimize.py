@@ -74,6 +74,43 @@ def _set_material_factor_on_structure(obj, material_factor):
     return obj
 
 
+def copy_with_material_factor(structure, material_factor):
+    """A copy of the structure(s), with the chosen material factor."""
+    return _set_material_factor_on_structure(copy.deepcopy(structure), material_factor)
+
+
+def unchecked_checks(structure, const_chk, fat_dict=None, fat_press=None, slamming_press=0):
+    """[(check, text)] of the chosen checks that the optimiser does not run for this panel."""
+    chosen = (list(const_chk) + [False] * 10)[:10]
+    stiffened = getattr(structure, 'Stiffener', None) is not None
+    notes = []
+    if getattr(structure, 'Girder', None) is not None and any(chosen[7:10]):
+        notes.append(('Buckling', f'Buckling NOT checked: {_buckling_method_of(chosen)} does not cover girder panels. '
+                                  'Use DNV-RP-C201 - prescriptive, which covers girders.'))
+    if chosen[2] and stiffened:
+        notes.append(('Shear area', 'Shear area NOT checked: the optimiser has no minimum shear area check.'))
+    if chosen[4] and (fat_dict is None or fat_press is None):
+        notes.append(('Fatigue', 'Fatigue NOT checked: this panel has no fatigue data.'))
+    if chosen[5] and slamming_press and not stiffened:
+        notes.append(('Slamming', 'Slamming NOT checked: the panel has no stiffener.'))
+    return notes
+
+
+def _marked_unchecked(results, notes):
+    """Results of any_constraints_all in which no accepted candidate says 'Check OK' if something was not run."""
+    if not notes:
+        return results
+    reason = 'OK, NOT checked: ' + ', '.join(check for check, _ in notes)
+    return [(item[0], reason) + tuple(item[2:]) if item[0] is True else item for item in results]
+
+
+def _refuse_two_predictors(const_chk):
+    chosen = [name for index, name in ((7, 'SemiAnalytical S3/U3'), (8, 'ML-CL'), (9, 'ML-Numeric (PULS based)'))
+              if len(const_chk) > index and const_chk[index]]
+    if len(chosen) > 1:
+        raise ValueError(f"Choose only one of the buckling methods {' and '.join(chosen)}.")
+
+
 def _deactivate_non_prescriptive_girder_buckling(const_chk):
     checks = list(const_chk)
     while len(checks) < 10:
@@ -125,6 +162,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
         If True, include web-to-flange weld consumables for built-up stiffeners.
     """
     if not cylinder:
+        if is_geometric or getattr(initial_structure_obj, 'Girder', None) is None:  # a girder panel has neither
+            _refuse_two_predictors(const_chk)
         if is_geometric and algorithm not in ('anysmart', 'scipy_de'):
             _refuse_search(algorithm, const_chk)  # it would report "nothing found" without any check
         if algorithm in _BROKEN_SEARCHES and _buckling_method_of(const_chk) != 'DNV-RP-C201 - prescriptive':
@@ -147,9 +186,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
 
     # Make material factor explicit for all optimizer variants.
     # Single optimization receives one structure object; geometric optimization receives a list.
-    initial_structure_obj = _set_material_factor_on_structure(initial_structure_obj, material_factor)
-    if not cylinder and not is_geometric and getattr(initial_structure_obj, 'Girder', None) is not None:
-        const_chk = _deactivate_non_prescriptive_girder_buckling(const_chk)
+    # A run never writes to the objects it is given: they may be those of the model.
+    initial_structure_obj = copy_with_material_factor(initial_structure_obj, material_factor)
 
     init_filter_weight = float('inf')
 
@@ -378,6 +416,10 @@ def any_smart_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pres
         weld_bias = 0.0
     cost_factors = normalize_cost_factors(cost_factors)
 
+    notes = unchecked_checks(initial_structure_obj, const_chk, fat_dict, fat_press, slamming_press)
+    if initial_structure_obj.Girder is not None:
+        const_chk = _deactivate_non_prescriptive_girder_buckling(const_chk)
+
     if predefiened_stiffener_iter is None:
         structure_to_check = any_get_all_combs(min_var, max_var, deltas)
     else:
@@ -395,7 +437,7 @@ def any_smart_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pres
                                        weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
                                        weld_metric=weld_metric, cost_factors=cost_factors)
 
-    main_iter = main_result[0]
+    main_iter = _marked_unchecked(main_result[0], notes)
     main_fail = main_result[1]
 
     ass_var = None
@@ -489,6 +531,7 @@ def any_smart_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pres
 
     calc_object = create_new_calc_obj(initial_structure_obj, ass_var, fat_dict, fdwn=fdwn, fup=fup)[0]
     calc_object.lat_press = lateral_pressure
+    calc_object.not_checked = notes
 
     return calc_object, fat_dict, True, main_fail
 
@@ -879,6 +922,10 @@ def scipy_de_loop_flat(min_var, max_var, deltas, initial_structure_obj, lateral_
     cost_factors = normalize_cost_factors(cost_factors)
     builtup_stiffener = bool(builtup_stiffener)
 
+    notes = unchecked_checks(initial_structure_obj, const_chk, fat_dict, fat_press, slamming_press)
+    if getattr(initial_structure_obj, 'Girder', None) is not None:
+        const_chk = _deactivate_non_prescriptive_girder_buckling(const_chk)
+
     candidate_space = _get_flat_component_candidates(
         min_var,
         max_var,
@@ -997,9 +1044,7 @@ def scipy_de_loop_flat(min_var, max_var, deltas, initial_structure_obj, lateral_
         cost_factors=cost_factors,
     )
 
-    main_fail = list(failed_results)
-    for item in valid_results:
-        main_fail.append(item)
+    main_fail = list(failed_results) + _marked_unchecked(valid_results, notes)
 
     if best_result is None:
         return None, None, None, False, main_fail
@@ -1014,6 +1059,7 @@ def scipy_de_loop_flat(min_var, max_var, deltas, initial_structure_obj, lateral_
 
     calc_object = create_new_calc_obj(initial_structure_obj, ass_var, fat_dict, fdwn=fdwn, fup=fup)[0]
     calc_object.lat_press = lateral_pressure
+    calc_object.not_checked = notes
     return calc_object, fat_dict, True, main_fail
 
 
@@ -1780,6 +1826,7 @@ def _predict_numeric_uf_group(ml_algo, input_rows, prefix, mat_fac):
 
         # Material factor correction. The regressor output is for mat. factor = 1.0.
         y_factored = y_raw * float(mat_fac)
+        y_factored[~(y_factored > -np.inf)] = np.inf
 
         result[valid_idx, 0] = y_factored[:, 0]
         result[valid_idx, 1] = y_factored[:, 1]
@@ -1901,6 +1948,8 @@ def _with_design_yield_usage(rows, vectors, predict):
     converted back to the same acceptance limit. rows are (calc_object, lat_press); predict solves a list of them.
     """
     vectors = np.array(vectors, dtype=float)
+    usage = vectors[:, 0:2]
+    usage[~(usage > -np.inf)] = np.inf  # not a number or -infinity: fails, as solver_feedback.usage
     index, reduced_rows = [], []
     for idx, (calc_object, lat_press) in enumerate(rows):
         structure = calc_object[0] if isinstance(calc_object, (list, tuple)) else calc_object
@@ -1915,7 +1964,8 @@ def _with_design_yield_usage(rows, vectors, predict):
     if index:
         for idx, reduced in zip(index, predict(reduced_rows)):
             acceptance = vectors[idx, 3]
-            if reduced[2] == 1 and not np.isnan(reduced[0:2]).any():
+            reduced = np.array(reduced[0:3], dtype=float)
+            if reduced[2] == 1 and (reduced[0:2] > -np.inf).all():
                 vectors[idx, 0:2] = np.maximum(vectors[idx, 0:2], np.asarray(reduced[0:2]) * acceptance)
             else:
                 vectors[idx, 0:3] = float('inf'), float('inf'), 0.0
@@ -2075,9 +2125,9 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
 
                 puls_method = _puls_selected_method(calc_object[0].Plate.get_puls_method())
                 if puls_method == 'buckling':
-                    puls_uf = float(ml_results[0])
+                    puls_uf = float(solver_feedback.usage(ml_results[0]))
                 elif puls_method == 'ultimate':
-                    puls_uf = float(ml_results[1])
+                    puls_uf = float(solver_feedback.usage(ml_results[1]))
                 else:
                     puls_uf = None
             except Exception:
@@ -2098,8 +2148,8 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
         if type(puls_uf) == str or puls_uf is None:
             return False, 'SemiAnalytical', x, all_checks
 
-        all_checks[8] = puls_uf / puls_acceptance
-        if puls_uf / puls_acceptance >= 1:
+        all_checks[8] = solver_feedback.usage(puls_uf / puls_acceptance)
+        if all_checks[8] >= 1:
             if print_result:
                 print('SemiAnalytical', calc_object[0].get_one_line_string(), False)
             return False, 'SemiAnalytical', x, all_checks
@@ -2118,9 +2168,9 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
             if valid_prediction == 1:
                 puls_method = _puls_selected_method(calc_object[0].Plate.get_puls_method())
                 if puls_method == 'buckling':
-                    numeric_uf = float(ml_results[0])
+                    numeric_uf = float(solver_feedback.usage(ml_results[0]))
                 elif puls_method == 'ultimate':
-                    numeric_uf = float(ml_results[1])
+                    numeric_uf = float(solver_feedback.usage(ml_results[1]))
                 else:
                     numeric_uf = float('inf')
 
@@ -2241,12 +2291,14 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
     # Buckling
     if chk[3]:
         buckling_results = calc_object[0].plate_buckling(optimizing=True)
-        buckling_results = [uf for _, uf in prescriptive_usage_factors(buckling_results)]
+        buckling_results = [uf for _, uf in prescriptive_usage_factors(
+            solver_feedback.checked_prescriptive(buckling_results))]
         if solver_feedback.SNIPED_END_YIELD_GOVERNS and calc_object[0].Stiffener is not None \
                 and all(uf <= 1 for uf in buckling_results) \
                 and calc_object[0].stf_end_support != 'Continuous':
             # The plate alone at a sniped end is only checked by the ordinary run.
-            buckling_results = [uf for _, uf in prescriptive_usage_factors(calc_object[0].plate_buckling())]
+            buckling_results = [uf for _, uf in prescriptive_usage_factors(
+                solver_feedback.checked_prescriptive(calc_object[0].plate_buckling()))]
 
         all_checks[3] = max(buckling_results)
         if not all([uf <= 1 for uf in buckling_results]):
@@ -3251,6 +3303,7 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
 
     if len(chk) > 8 and chk[8]:
         raise NotImplementedError('ML-CL buckling is deactivated. Use ML-Numeric or SemiAnalytical.')
+    _refuse_two_predictors(chk)
 
     iterable_all = list(iterable_all)
     semianalytical_precheck_rejects = []

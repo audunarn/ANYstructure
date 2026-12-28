@@ -3,7 +3,7 @@
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
-import time, os, datetime
+import copy, time, os, datetime
 from tkinter import messagebox
 from tkinter import ttk
 from tkinter.filedialog import askopenfilenames
@@ -56,9 +56,10 @@ class CreateOptimizeCylinderWindow():
         else:
             self.app = app
             active_bundle = app._line_to_struc[app._active_line]
-            self._initial_structure_obj = line_structure.structure(active_bundle)
-            self._initial_calc_obj = line_structure.structure(active_bundle)
-            self._initial_cylinder_obj = line_structure.cylinder(active_bundle)
+            # Copies: the model changes only when the result is accepted.
+            self._initial_structure_obj = copy.deepcopy(line_structure.structure(active_bundle))
+            self._initial_calc_obj = copy.deepcopy(line_structure.structure(active_bundle))
+            self._initial_cylinder_obj = copy.deepcopy(line_structure.cylinder(active_bundle))
             self._fatigue_object = line_structure.fatigue(active_bundle)
             try:
                 self._fatigue_pressure = app.get_fatigue_pressures(app._active_line,

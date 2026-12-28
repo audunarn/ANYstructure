@@ -3533,11 +3533,12 @@ def _selected_uf_from_buckling_result(item: dict[str, Any]) -> float | None:
     result = item.get("result", item)
     if not isinstance(result, dict):
         return _first_finite_float(result)
-    if result.get("selected UF") is not None and _safe_float(result["selected UF"]) is None:
+    if "selected UF" in result and _safe_float(result["selected UF"]) is None:
         # The method gave no usage factor. Other keys, such as the separate 'plate lateral pressure UF', do not replace it.
         return None
-    if "Local buckling" in result and "Plate" in result:  # prescriptive RP-C201
-        values = [uf for _, uf in solver_feedback.prescriptive_usage_factors(result)]
+    if solver_feedback.is_prescriptive(result):  # RP-C201
+        checked = solver_feedback.checked_prescriptive(result)
+        values = [uf for _, uf in solver_feedback.prescriptive_usage_factors(checked)]
         return max(values, default=None)
     cylinder_uf = _find_cylinder_usage_factor(result)
     if cylinder_uf is not None:

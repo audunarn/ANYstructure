@@ -4786,8 +4786,8 @@ class Application():
                 y_scaled
             )[0]
 
-            buckling_uf_raw = float(y_numeric[0])
-            ultimate_uf_raw = float(y_numeric[1])
+            buckling_uf_raw = float(solver_feedback.usage(y_numeric[0]))
+            ultimate_uf_raw = float(solver_feedback.usage(y_numeric[1]))
 
             return {
                 'available': True,
@@ -4820,14 +4820,14 @@ class Application():
         Therefore the acceptance limit is 1.0.
         """
         try:
-            return 'green' if float(uf) <= 1.0 else 'red'
+            return 'green' if float(solver_feedback.usage(uf)) <= 1.0 else 'red'
         except Exception:
             return 'red'
 
     def _semi_analytical_uf_color(self, uf):
         """SemiAnalytical UF is material-factored before pass/fail coloring."""
         try:
-            return 'green' if float(uf) <= 1.0 else 'red'
+            return 'green' if float(solver_feedback.usage(uf)) <= 1.0 else 'red'
         except Exception:
             return 'red'
 
@@ -5620,11 +5620,11 @@ class Application():
                         semi_analytical_error = semi_analytical_result.get('invalid_reason') or ''
 
                     semi_analytical_buc_raw = (
-                        float(semi_analytical_result.get('buckling_usage_factor', float('inf')))
+                        float(solver_feedback.usage(semi_analytical_result.get('buckling_usage_factor')))
                         if semi_analytical_valid else float('inf')
                     )
                     semi_analytical_ult_raw = (
-                        float(semi_analytical_result.get('ultimate_usage_factor', float('inf')))
+                        float(solver_feedback.usage(semi_analytical_result.get('ultimate_usage_factor')))
                         if semi_analytical_valid else float('inf')
                     )
                     semi_analytical_solves = [semi_analytical_result]

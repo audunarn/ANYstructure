@@ -111,6 +111,16 @@ def helper_harmonizer_multi(iterator):
         return None
 
 
+def _not_checked_by_harmonising(structure, checks, fatigue, fat_press, slamming_press):
+    '''As op.unchecked_checks. Harmonising checks every line without its girder.'''
+    notes = op.unchecked_checks(structure, checks, fatigue, fat_press, slamming_press)
+    if structure.Girder is not None and any(checks[index] for index in (3, 7, 9)):
+        notes = [note for note in notes if note[0] != 'Buckling']
+        notes.insert(0, ('Buckling', 'Girder buckling NOT checked by harmonising. Check the girder with '
+                                     'DNV-RP-C201 - prescriptive.'))
+    return notes
+
+
 class CreateOptimizeMultipleWindow():
     '''
     This class initiates the MultiOpt window.
@@ -868,7 +878,7 @@ class CreateOptimizeMultipleWindow():
         selected_mat_fac = self._get_selected_material_factor()
 
         for line in self._active_lines:
-            init_obj = self._line_structure(line)
+            init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
@@ -943,17 +953,21 @@ class CreateOptimizeMultipleWindow():
 
     def _show_confidence(self):
         '''Low confidence of the chosen panels, next to the run button.'''
-        panels = []
-        if self._new_check_semi_analytical_buckling.get():
-            for line, result in self._opt_results.items():
-                chosen = None if result is None else result[0]
-                chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
-                if chosen is not None:
-                    # The optimiser windows hold the pressure in MPa.
-                    panels.append((f'{line}: ', copy.deepcopy(chosen),
-                                   self.get_pressure_input(line)['lateral pressure'] * 1000))
+        panels, checked = [], []
+        for line, result in self._opt_results.items():
+            chosen = None if result is None else result[0]
+            chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+            if chosen is None:
+                continue
+            checked.append((f'{line}: ', chosen))
+            if self._new_check_semi_analytical_buckling.get():
+                # The optimiser windows hold the pressure in MPa.
+                panels.append((f'{line}: ', copy.deepcopy(chosen),
+                               self.get_pressure_input(line)['lateral pressure'] * 1000))
+        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked))
         return solver_feedback.show_optimised_confidence(
-            self, op.semi_analytical, panels, x=1120, y=195, width=620)
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}),
+            x=1120, y=195, width=620)
 
     def opt_harmonizer_historic(self):
         # getting all acceptable solutions.
@@ -987,7 +1001,8 @@ class CreateOptimizeMultipleWindow():
                                          'fatigue object': input_pressures['fatigue object'],
                                          'slamming pressure': input_pressures['slamming pressure'],
                                          # As in the optimisation: candidates are scaled from the line's own panel.
-                                         'chk_calc_obj': self._line_structure(slave_line),
+                                         'chk_calc_obj': op.copy_with_material_factor(
+                                             self._line_structure(slave_line), selected_mat_fac),
                                          'SemiAnalytical': [float('inf'), float('inf'), 0, 0.87],
                                          'ML-Numeric': [float('inf'), float('inf'), 0],
                                          'fup': self._new_fup.get(), 'fdwn': self._new_fdwn.get()}
@@ -1067,8 +1082,9 @@ class CreateOptimizeMultipleWindow():
 
         # END ML calc
 
-        processes = max(cpu_count() - 1, 1)
-        if current_process().daemon:  # a worker of another pool may not start processes
+        chosen = getattr(self, '_new_processes', None)
+        processes = op._pool_processes(None if chosen is None else chosen.get(), len(iterator))
+        if processes == 1:
             res_pre = [helper_harmonizer_multi(item) for item in iterator]
         else:
             with Pool(processes) as my_process:
@@ -1105,7 +1121,7 @@ class CreateOptimizeMultipleWindow():
 
         if lowest_objective != float('inf'):
             for line in self._opt_results.keys():
-                line_structure_obj = self._line_structure(line)
+                line_structure_obj = op.copy_with_material_factor(self._line_structure(line), selected_mat_fac)
                 if self._keep_spacing.get():
                     this_x = [line_structure_obj.Plate.get_s()] + list(lowest_x)[1:] + \
                              [line_structure_obj.Plate.span, line_structure_obj.Plate.girder_lg]
@@ -1119,6 +1135,10 @@ class CreateOptimizeMultipleWindow():
                     line_structure_obj, this_x,
                     None if line_fatigue is None else line_fatigue.get_fatigue_properties(),
                     fdwn=self._new_fdwn.get(), fup=self._new_fup.get())[0]
+                pressures = self.get_pressure_input(line)
+                self._opt_results[line][0].not_checked = _not_checked_by_harmonising(
+                    line_structure_obj, to_check, line_fatigue, pressures['fatigue pressure'],
+                    pressures['slamming pressure'])
 
                 self._update_harmonized_fatigue_result(line, this_x)
             return True
@@ -1538,6 +1558,8 @@ class CreateOptimizeMultipleWindow():
                     sort_again[global_idx, 1] = float('inf')
                     sort_again[global_idx, 2] = valid_int
 
+        usage = sort_again[:, 0:2]
+        usage[~(usage > -np.inf)] = np.inf  # not a number or -infinity: fails, as solver_feedback.usage
         return sort_again
 
     def update_running_time(self, *args):

@@ -56,7 +56,8 @@ class CreateOptimizeWindow():
             self.app = app
 
             active_bundle = app._line_to_struc[app._active_line]
-            self._initial_calc_obj = line_structure.structure(active_bundle)
+            # A copy: the model changes only when the result is accepted.
+            self._initial_calc_obj = copy.deepcopy(line_structure.structure(active_bundle))
             self._fatigue_object = line_structure.fatigue(active_bundle)
             try:
                 self._fatigue_pressure = app.get_fatigue_pressures(app._active_line,
@@ -1115,10 +1116,16 @@ class CreateOptimizeWindow():
             RP-C201, SemiAnalytical S3/U3, or ML-Numeric.
         '''
         if getattr(self, '_has_girder', False):
+            switched_off = self._new_check_buckling_semi_analytical.get() or self._new_check_buckling_ml_numeric.get()
             if self._new_check_buckling_semi_analytical.get():
                 self._new_check_buckling_semi_analytical.set(False)
             if self._new_check_buckling_ml_numeric.get():
                 self._new_check_buckling_ml_numeric.set(False)
+            if switched_off:
+                tk.messagebox.showwarning(
+                    title='Girder panel',
+                    message='SemiAnalytical and ML-Numeric do not cover girder panels and are switched off. '
+                            'Use DNV-RP-C201 - prescriptive, which covers girders.')
             return
 
         selected = [
@@ -1405,6 +1412,7 @@ class CreateOptimizeWindow():
                 (count_label, self._format_study_value(combinations, 0)),
                 ('Elapsed [s]', self._format_study_value(elapsed_seconds, 2)),
                 self._confidence_row(self._opt_results[0]),
+                *self._not_checked_rows(self._opt_results[0]),
             ],
             'geometry': [
                 ('Spacing [mm]', self._format_study_value(result_x[0] * 1000, 2)),
@@ -1600,6 +1608,11 @@ class CreateOptimizeWindow():
         self.run_button.config(text='RUN OPTIMIZATION')
         self.run_button.config(relief="raised")
 
+    def _not_checked_rows(self, structure):
+        '''Rows for the study reports on chosen checks that were not run.'''
+        lines = solver_feedback.not_checked_lines([('', structure)])
+        return [('WARNING', ' '.join(lines))] if lines else []
+
     def _confidence_row(self, structure):
         '''(name, text) on the confidence of the buckling usage factor, for the study reports.'''
         if not self._new_check_buckling_semi_analytical.get():
@@ -1611,12 +1624,14 @@ class CreateOptimizeWindow():
 
     def _show_confidence(self):
         '''Low confidence of the chosen panel, next to the result.'''
-        panels = []
-        if self._new_check_buckling_semi_analytical.get() and self._opt_results and self._opt_results[0] is not None:
-            # The optimiser windows hold the pressure in MPa.
-            panels = [('', copy.deepcopy(self._opt_results[0]), self._new_design_pressure.get() * 1000)]
+        panels, not_checked = [], ''
+        if self._opt_results and self._opt_results[0] is not None:
+            not_checked = '\n'.join(solver_feedback.not_checked_lines([('', self._opt_results[0])]))
+            if self._new_check_buckling_semi_analytical.get():
+                # The optimiser windows hold the pressure in MPa.
+                panels = [('', copy.deepcopy(self._opt_results[0]), self._new_design_pressure.get() * 1000)]
         return solver_feedback.show_optimised_confidence(
-            self, op.semi_analytical, panels, in_=self._result_label, relx=0, rely=1.0, anchor='nw', width=780)
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}), in_=self._result_label, relx=0, rely=1.0, anchor='nw', width=780)
 
     def _get_weld_study_bias_values(self):
         try:
@@ -1684,6 +1699,9 @@ class CreateOptimizeWindow():
         row['fl_thk'] = result_x[5] * 1000
         confidence = self._confidence_row(structure_obj)[1]
         row['status'] = 'OK, LOW CONFIDENCE' if confidence.startswith('LOW CONFIDENCE') else 'OK'
+        not_checked = [check for check, _ in getattr(structure_obj, 'not_checked', ())]
+        if not_checked:
+            row['status'] += ', NOT checked: ' + ', '.join(not_checked)
         row['confidence'] = confidence
         return row
 
@@ -1732,6 +1750,8 @@ class CreateOptimizeWindow():
         for column in columns:
             tree.heading(column, text=headings[column])
             tree.column(column, width=95 if column not in ('status', 'weight', 'weld') else 115, anchor=tk.CENTER)
+        if any('NOT checked' in row['status'] for row in rows):
+            tree.column('status', width=320)
 
         for row in rows:
             tree.insert(
@@ -1762,7 +1782,7 @@ class CreateOptimizeWindow():
             from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
             from matplotlib.figure import Figure
 
-            plot_rows = [row for row in rows if row['status'] == 'OK']
+            plot_rows = [row for row in rows if row['status'] == 'OK' or row['status'].startswith('OK, NOT checked')]
             if len(plot_rows) == 0:
                 return
 

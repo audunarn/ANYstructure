@@ -37,6 +37,7 @@ except ModuleNotFoundError:
 
 _TEXT_X, _TEXT_FONT, _TEXT_SIZE = 30, 'Helvetica-Oblique', 10
 _TEXT_WIDTH = A4[0] - _TEXT_X - 20
+_TEXT_TOP, _TEXT_BOTTOM = A4[1] - 40, 20
 
 
 def wrapped_to_page(text):
@@ -44,7 +45,16 @@ def wrapped_to_page(text):
     if stringWidth(text, _TEXT_FONT, _TEXT_SIZE) <= _TEXT_WIDTH:
         return [text]
     indent = '    '
-    parts = simpleSplit(text, _TEXT_FONT, _TEXT_SIZE, _TEXT_WIDTH - stringWidth(indent, _TEXT_FONT, _TEXT_SIZE))
+    width = _TEXT_WIDTH - stringWidth(indent, _TEXT_FONT, _TEXT_SIZE)
+    parts = []
+    for part in simpleSplit(text, _TEXT_FONT, _TEXT_SIZE, width):
+        while stringWidth(part, _TEXT_FONT, _TEXT_SIZE) > width:  # a word longer than the line
+            cut = len(part) - 1
+            while cut > 1 and stringWidth(part[:cut], _TEXT_FONT, _TEXT_SIZE) > width:
+                cut -= 1
+            parts.append(part[:cut])
+            part = part[cut:]
+        parts.append(part)
     return parts[:1] + [indent + part for part in parts[1:]]
 
 
@@ -134,14 +144,25 @@ class LetterMaker(object):
         self.draw_lines()
 
     def _begin_text(self, y):
-        '''A text object of the line results, whose lines are wrapped to the page width.'''
+        '''A text object of the line results: lines wrapped to the page width, continued on a new page.'''
         textobject = self.c.beginText()
         textobject.setTextOrigin(_TEXT_X, y)
         textobject.setFont(_TEXT_FONT, _TEXT_SIZE)
+        textobject.continued = False
         write = textobject.textLine
 
         def text_line(text=''):
             for part in wrapped_to_page(text):
+                if textobject.getY() < _TEXT_BOTTOM:
+                    self.c.drawText(textobject)  # what is written so far, then the same object starts again
+                    self.c.showPage()
+                    colour = textobject._fillColorObj
+                    textobject.__init__(self.c)
+                    textobject.setTextOrigin(_TEXT_X, _TEXT_TOP)
+                    textobject.setFont(_TEXT_FONT, _TEXT_SIZE)
+                    if colour is not None:
+                        textobject.setFillColor(colour)
+                    textobject.continued = True
                 write(part)
 
         textobject.textLine = text_line
@@ -418,6 +439,8 @@ class LetterMaker(object):
                     vpos -= 10
                     # The next block starts below this one.
                     vpos = min(vpos, textobject.getY() + delta - 12)
+                    if textobject.continued:
+                        vpos = textobject.getY() + delta - 12
                 else:
                     cyl_obj = line_structure.cylinder(line_bundle)
                     textobject = self._begin_text(vpos)
@@ -491,6 +514,8 @@ class LetterMaker(object):
 
                     self.c.drawText(textobject)
                     vpos += 10
+                    if textobject.continued:
+                        vpos = textobject.getY() + delta - 12
             else:
                 textobject = self._begin_text(vpos)
                 textobject.textLine('*********** '+line+' ***********')

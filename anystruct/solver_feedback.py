@@ -10,9 +10,9 @@ import threading
 import anybuckling.helpers as _helpers
 
 try:
-    from anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 except ModuleNotFoundError:
-    from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 
 # -- beta in the torsional buckling strength of stiffeners, DNV-RP-C201 sec. 7.5.2 ----------------------------------
 BETA_KEY = 'torsional buckling beta'
@@ -65,17 +65,6 @@ def _holds_a_number(value):
     return not isinstance(value, (str, bool, type(None)))
 
 
-def _usage(value):
-    """A usage factor as compared with 1: anything that is not a number above -infinity fails."""
-    if isinstance(value, (str, bool, type(None))):
-        return math.inf
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return math.inf
-    return value if number > -math.inf else math.inf  # also NaN
-
-
 def checked_prescriptive(buckling):
     """
     A prescriptive result in which every usage factor that is expected but missing, None, NaN or -infinity is
@@ -85,11 +74,21 @@ def checked_prescriptive(buckling):
     for group, names in _PRESCRIPTIVE_USAGE.items():
         entries = checked.get(group)
         entries = dict(entries) if isinstance(entries, dict) else {}
-        checked[group] = {**entries, **{name: _usage(entries.get(name)) for name in names}}
+        # Without a girder ANYbuckling gives zeros; a group of only zeros is not an incomplete one.
+        if group == 'Girder' and entries and all(value == 0 for value in entries.values()):
+            names = ()
+        checked[group] = {**entries, **{name: usage(entries.get(name)) for name in names}}
     local = checked.get(_SNIPED[0])
     if isinstance(local, dict) and _SNIPED[1] in local:  # only there with a sniped end
-        checked[_SNIPED[0]] = {**local, _SNIPED[1]: _usage(local[_SNIPED[1]])}
+        checked[_SNIPED[0]] = {**local, _SNIPED[1]: usage(local[_SNIPED[1]])}
     return checked
+
+
+def is_prescriptive(result):
+    """True for a prescriptive RP-C201 result, also an incomplete one."""
+    return _SNIPED[0] in result or any(
+        isinstance(result.get(group), dict) and set(names) & set(result[group])
+        for group, names in _PRESCRIPTIVE_USAGE.items())
 
 
 def prescriptive_usage_factors(buckling):
@@ -108,7 +107,7 @@ def prescriptive_usage_factors(buckling):
         for name, value in entries.items():
             governing_sniped = SNIPED_END_YIELD_GOVERNS and (group, name) == _SNIPED
             if name in _PRESCRIPTIVE_USAGE.get(group, ()) or governing_sniped:
-                factors.append(((group, name), _usage(value)))
+                factors.append(((group, name), usage(value)))
             elif (group, name) not in _NOT_USAGE and _holds_a_number(value):
                 raise ValueError(f"Unknown entry '{group}' / '{name}' in the buckling result: not known whether it "
                                  "is a usage factor.")
@@ -233,6 +232,11 @@ def optimised_panels_text(solver, panels):
     return '\n'.join(lines)
 
 
+def not_checked_lines(panels):
+    """Warning lines for [(name, chosen structure)]: the chosen checks that the optimiser did not run."""
+    return [name + text for name, structure in panels for _, text in getattr(structure, 'not_checked', ())]
+
+
 def run_in_background(widget, work, done, poll_ms=100):
     """Run work() in a thread and give its result to done() in the GUI thread of widget."""
     outcome = []
@@ -257,9 +261,10 @@ def run_in_background(widget, work, done, poll_ms=100):
     return thread
 
 
-def show_optimised_confidence(window, solver, panels, **place):
+def show_optimised_confidence(window, solver, panels, not_checked='', **place):
     """Show next to an optimisation result which of the chosen panels have a low-confidence usage factor.
 
+    not_checked is a text on checks that were not run; it is shown at once and stays.
     window is the optimiser window; place are the arguments of the label's place(). The panels are solved in a
     background thread. A new call, also with no panels, replaces what an earlier one shows.
     """
@@ -270,12 +275,13 @@ def show_optimised_confidence(window, solver, panels, **place):
                                                     font='Verdana 9 bold', fg='darkorange3', bg='lightyellow')
     token = window._confidence_token = getattr(window, '_confidence_token', 0) + 1
     label.place_forget()
-    if not panels:
+    if not panels and not not_checked:
         return None
 
     def show(text):
         if token != window._confidence_token:
             return
+        text = '\n'.join(part for part in (not_checked, text) if part)
         label.config(text=text)
         if text:
             label.place(**place)
@@ -283,6 +289,9 @@ def show_optimised_confidence(window, solver, panels, **place):
         else:
             label.place_forget()
 
+    if not panels:
+        show('')
+        return None
     show('Checking the confidence of the chosen panel(s) ...')
     return run_in_background(window._frame, lambda: optimised_panels_text(solver, panels), show)
 

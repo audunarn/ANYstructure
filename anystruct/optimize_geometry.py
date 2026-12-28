@@ -1085,18 +1085,21 @@ class CreateOptGeoWindow():
 
     def _show_confidence(self):
         '''Low confidence of the chosen panels of every field division, on the window.'''
-        panels = []
-        if self._new_check_buckling_semi_analytical.get():
-            for fields, result in self._geo_results.items():
-                for number, field in enumerate(result[1], start=1):
-                    chosen = None if field[0] is None else field[0]
-                    chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
-                    if chosen is not None:
-                        pressure = getattr(chosen, 'optimization_lateral_pressure', None)  # MPa
-                        panels.append((f'{len(result[1])} plate fields, field {number}: ', copy.deepcopy(chosen),
-                                       None if pressure is None else pressure * 1000))
+        panels, checked = [], []
+        for fields, result in self._geo_results.items():
+            for number, field in enumerate(result[1], start=1):
+                chosen = None if field[0] is None else field[0]
+                chosen = chosen[0] if isinstance(chosen, (list, tuple)) else chosen
+                if chosen is None:
+                    continue
+                name = f'{len(result[1])} plate fields, field {number}: '
+                checked.append((name, chosen))
+                if self._new_check_buckling_semi_analytical.get():
+                    pressure = getattr(chosen, 'optimization_lateral_pressure', None)  # MPa
+                    panels.append((name, copy.deepcopy(chosen), None if pressure is None else pressure * 1000))
+        not_checked = '\n'.join(solver_feedback.not_checked_lines(checked))
         return solver_feedback.show_optimised_confidence(
-            self, op.semi_analytical, panels, relx=1.0, rely=1.0, x=-10, y=-10, anchor='se', width=760)
+            self, op.semi_analytical, panels, **({'not_checked': not_checked} if not_checked else {}), relx=1.0, rely=1.0, x=-10, y=-10, anchor='se', width=760)
 
     def opt_get_fractions(self):
         ''' Finding initial number of fractions '''
@@ -1737,7 +1740,10 @@ class CreateOptGeoWindow():
                                          if max_weight != 0 else '',
                                          anchor='w', font=text_type)
 
-            self._canvas_opt.create_text([start_x + 330, y_loc], text=str(all(check_ok)),
+            all_ok = str(all(check_ok))
+            if any(getattr(val[0], 'not_checked', None) for val in value[1]):
+                all_ok += ' (NOT all checks run)'
+            self._canvas_opt.create_text([start_x + 330, y_loc], text=all_ok,
                                          anchor='w', font=text_type)
 
             if save_to_file is not None:
@@ -1747,6 +1753,10 @@ class CreateOptGeoWindow():
                                      str(round(self._geo_results[key][0] / max_weight, 3))
                                      + '\n' if max_weight != 0 else
                 '' + ' ' + str(all(check_ok)) + '\n')
+                for line in solver_feedback.not_checked_lines(
+                        [(f'{len(value[1])} plate fields, field {number}: ', val[0])
+                         for number, val in enumerate(value[1], start=1)]):
+                    save_file.write(line + '\n')
             if self._geo_results[key][1][0][0] is not None:
                 xplot.append(round(self._geo_results[key][1][0][0].Plate.span, 4))
                 yplot.append(round(self._geo_results[key][0] / max_weight, 4))
