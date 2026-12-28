@@ -49,7 +49,7 @@ class CreateOptimizeWindow():
             self._slamming_pressure = test.get_slamming_pressure()
             self._root_dir = os.path.dirname(os.path.abspath(__file__))
             image_dir = self._root_dir + '\\images\\'
-            self._initial_calc_obj.lat_press = self._lateral_pressure / 1000
+            self._initial_calc_obj.lat_press = self._lateral_pressure  # MPa
             self._ML_buckling = ml_models.load_buckling_models((self._root_dir,))
             self._ML_classes = ml_models.default_ml_class_messages()
         else:
@@ -486,7 +486,7 @@ class CreateOptimizeWindow():
 
         tk.Label(self._frame, text='Applied pressure ', font='Verdana 9 bold') \
             .place(x=start_x + dx * 5, y=start_y + 15.5 * dy)
-        tk.Label(self._frame, text='kPa', font='Verdana 9') \
+        tk.Label(self._frame, text='MPa', font='Verdana 9') \
             .place(x=start_x + dx * 9, y=start_y + 15.5 * dy)
         tk.Label(self._frame, text='Plate or stiffener side (p/s): ', font='Verdana 9 bold') \
             .place(x=start_x + dx * 5, y=start_y + 19.5 * dy)
@@ -1416,7 +1416,7 @@ class CreateOptimizeWindow():
             'field_size': [
                 ('Panel field span used [m]', self._format_study_value(result_x[6], 3)),
                 ('Panel field length used [m]', self._format_study_value(result_x[7], 3)),
-                ('Design pressure used [kPa]', self._format_study_value(self._new_design_pressure.get(), 3)),
+                ('Design pressure used [kPa]', self._format_study_value(self._new_design_pressure.get() * 1000, 3)),
                 ('Pressure side used', self._new_pressure_side.get()),
             ],
         }

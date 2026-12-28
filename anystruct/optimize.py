@@ -744,16 +744,17 @@ def _flat_ml_results_for_candidate(candidate, initial_structure_obj, lateral_pre
     except Exception:
         return None
 
+    lat_press_kpa = lateral_pressure * 1000  # the optimiser holds MPa, the predictors take kPa
     if chk[7]:
         return _predict_semi_analytical_uf(
             calc_object,
-            lateral_pressure,
+            lat_press_kpa,
             default_acceptance=puls_acceptance,
         )
 
     if chk[9]:
         prefix = _get_numeric_pipeline_prefix(calc_object)
-        ml_input = _get_ml_input_for_optimization(calc_object, lateral_pressure)
+        ml_input = _get_ml_input_for_optimization(calc_object, lat_press_kpa)
         try:
             mat_fac = float(initial_structure_obj.Plate.mat_factor)
         except Exception:
@@ -1664,6 +1665,7 @@ def any_constraints_cylinder(x, obj: calc.CylinderAndCurvedPlate, init_weight, l
 
 def _get_ml_input_for_optimization(calc_object, lat_press):
     """
+    lat_press is in kPa (the optimiser itself holds MPa).
     Return the correct ML input row for an optimization candidate.
 
     UP models use the plate object input.
@@ -1815,7 +1817,7 @@ def _puls_selected_method(value):
     return text
 
 
-def _get_semi_analytical_input_for_optimization(calc_object, lat_press):
+def _get_semi_analytical_input_for_optimization(calc_object, lat_press_kpa):
     """
     Build the reduced SemiAnalytical input from an optimization candidate.
 
@@ -1840,7 +1842,7 @@ def _get_semi_analytical_input_for_optimization(calc_object, lat_press):
     else:
         sigxd = max(sig_x1, sig_x2)
 
-    pressure_mpa = _semi_analytical_float(lat_press) / 1000.0
+    pressure_mpa = _semi_analytical_float(lat_press_kpa) / 1000.0
     return semi_analytical.S3PanelInput(
         length=stiffener.span * 1000.0,
         stiffener_spacing=stiffener.spacing,
@@ -1894,6 +1896,7 @@ def _with_design_yield_usage(rows, vectors, predict):
 
 def _predict_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
     """
+    lat_press is in kPa (the optimiser itself holds MPa).
     Return [buckling_uf, ultimate_uf, valid_prediction, acceptance_limit], also valid with lateral pressure.
     """
     def predict(rows):
@@ -3249,7 +3252,7 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
                                              Girder=None,
                                              main_dict=init_stuc_obj.get_main_properties()['main dict']),
                            calc_object_pl[1]]
-            to_run.append((calc_object, x, lat_press))
+            to_run.append((calc_object, x, lat_press * 1000))  # kPa
 
         if len(to_run) > 0:
             sort_again[:, 0:4] = _predict_semi_analytical_uf_batch(to_run, puls_acceptance)
@@ -3274,13 +3277,13 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
 
             if calc_object[0].Plate.get_puls_sp_or_up() == 'UP':
                 if _is_integrated_puls_boundary(calc_object[0].Plate.get_puls_boundary()):
-                    up_int.append(calc_object[0].Plate.get_buckling_ml_input(lat_press, alone=False))
+                    up_int.append(calc_object[0].Plate.get_buckling_ml_input(lat_press * 1000, alone=False))
                     up_int_idx.append(idx)
                 else:
-                    up_gl_gt.append(calc_object[0].Plate.get_buckling_ml_input(lat_press, alone=False))
+                    up_gl_gt.append(calc_object[0].Plate.get_buckling_ml_input(lat_press * 1000, alone=False))
                     up_gl_gt_idx.append(idx)
             else:
-                ml_input = _get_ml_input_for_optimization(calc_object, lat_press)
+                ml_input = _get_ml_input_for_optimization(calc_object, lat_press * 1000)
                 if _is_integrated_puls_boundary(calc_object[0].Stiffener.get_puls_boundary() if calc_object[0].Stiffener is not None else calc_object[0].Plate.get_puls_boundary()):
                     sp_int.append(ml_input)
                     sp_int_idx.append(idx)
@@ -3346,7 +3349,7 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
                            calc_object_pl[1]]
 
             prefix = _get_numeric_pipeline_prefix(calc_object)
-            ml_input = _get_ml_input_for_optimization(calc_object, lat_press)
+            ml_input = _get_ml_input_for_optimization(calc_object, lat_press * 1000)
             numeric_groups[prefix]['inputs'].append(ml_input)
             numeric_groups[prefix]['indices'].append(idx)
 

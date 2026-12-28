@@ -1470,9 +1470,9 @@ class CreateOptGeoWindow():
 
         if line != None:
             if __name__ == '__main__':
-                lateral_press = 0.2  # for testing
+                lateral_press = 200  # kPa, for testing
             else:
-                lateral_press = self.app.get_highest_pressure(line)['normal'] / 1e6
+                lateral_press = self.app.get_highest_pressure(line)['normal'] / 1000
             self._canvas_opt.create_text(250, self._prop_canvas_dim[1] - 10,
                                          text='Lateral pressure: ' + str(lateral_press) + ' kPa',
                                          font='Verdana 10 bold', fill='red')

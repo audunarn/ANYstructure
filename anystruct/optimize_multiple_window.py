@@ -68,9 +68,9 @@ def helper_harmonizer_multi(iterator):
         fdwn = iterator['info'][slave_line]['fdwn']
 
         if iterator['info']['keep spacing']:
-            x = [chk_calc_obj.get_s()] + master_x[1:] + [chk_calc_obj.span, chk_calc_obj.girder_lg]
+            x = [chk_calc_obj.Plate.get_s()] + master_x[1:] + [chk_calc_obj.Plate.span, chk_calc_obj.Plate.girder_lg]
         else:
-            x = master_x + [chk_calc_obj.span, chk_calc_obj.girder_lg]
+            x = master_x + [chk_calc_obj.Plate.span, chk_calc_obj.Plate.girder_lg]
 
         chk_any = op.any_constraints_all(
             x=x,
@@ -792,7 +792,7 @@ class CreateOptimizeMultipleWindow():
 
     def get_pressure_input(self, line):
         if __name__ == '__main__':
-            lateral_press = self._normal_pressure
+            lateral_press = self._normal_pressure / 1000  # kPa to MPa
             fat_press = self._fatigue_pressure
             slamming_pressure = self._slamming_pressure
             fat_obj = self._fatigue_object
@@ -859,7 +859,7 @@ class CreateOptimizeMultipleWindow():
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
-                lateral_press = 200  # for testing
+                lateral_press = 0.2  # MPa, for testing
                 fat_obj = test.get_fatigue_object()
                 fat_press = test.get_fatigue_pressures()
                 slamming_pressure = test.get_slamming_pressure()
@@ -946,7 +946,7 @@ class CreateOptimizeMultipleWindow():
         # getting all acceptable solutions.
         all_ok_checks = []
         for line, data in self._opt_results.items():
-            for fail_ok in data[4]:
+            for fail_ok in data[-1]:  # successful results have 4 fields, refused ones 5
                 if fail_ok[0] == True:
                     # try:
                     #     [round(val, 10) for val in fail_ok[2]]
@@ -973,7 +973,8 @@ class CreateOptimizeMultipleWindow():
                                          'fatigue pressure': input_pressures['fatigue pressure'],
                                          'fatigue object': input_pressures['fatigue object'],
                                          'slamming pressure': input_pressures['slamming pressure'],
-                                         'chk_calc_obj': self._opt_results[slave_line][0],
+                                         # As in the optimisation: candidates are scaled from the line's own panel.
+                                         'chk_calc_obj': self._line_structure(slave_line),
                                          'SemiAnalytical': [float('inf'), float('inf'), 0, 0.87],
                                          'ML-Numeric': [float('inf'), float('inf'), 0],
                                          'fup': self._new_fup.get(), 'fdwn': self._new_fdwn.get()}
@@ -985,7 +986,9 @@ class CreateOptimizeMultipleWindow():
         iter_run_info['weld metric'] = self._get_weld_metric_for_optimization()
 
         for x_check in all_ok_checks:
-            iterator.append({'x': x_check, 'info': iter_run_info})
+            # Each candidate has its own result slots; they used to be shared, so the last one counted for all.
+            info = dict(iter_run_info, **{line: dict(iter_run_info[line]) for line in iter_run_info['lines']})
+            iterator.append({'x': x_check, 'info': info})
 
         if to_check[7] or to_check[9]:
             # Do SemiAnalytical or ML-Numeric checks for harmonized candidates
@@ -1037,7 +1040,7 @@ class CreateOptimizeMultipleWindow():
                     calc_object[0].lat_press = lateral_press
 
                     to_run_owner.append((x_and_info, slave_line))
-                    to_run.append((calc_object, x, lateral_press))
+                    to_run.append((calc_object, x, lateral_press * 1000))  # the predictors take kPa
 
             if to_check[7]:
                 sort_again = self._predict_semi_analytical_for_to_run(to_run)
@@ -1087,23 +1090,19 @@ class CreateOptimizeMultipleWindow():
         if lowest_objective != float('inf'):
             for line in self._opt_results.keys():
                 line_structure_obj = self._line_structure(line)
-                if self._keep_spacing:
+                if self._keep_spacing.get():
                     this_x = [line_structure_obj.Plate.get_s()] + list(lowest_x)[1:] + \
                              [line_structure_obj.Plate.span, line_structure_obj.Plate.girder_lg]
                 else:
                     this_x = list(lowest_x) + [line_structure_obj.Plate.span,
                                                line_structure_obj.Plate.girder_lg]
 
-                calc_object_stf = op.create_new_calc_obj(line_structure_obj.Plate, this_x,
-                                                         fat_obj.get_fatigue_properties(), fdwn=fdwn, fup=fup)
-                calc_object_pl = op.create_new_calc_obj(line_structure_obj.Stiffener, this_x,
-                                                        fat_obj.get_fatigue_properties(), fdwn=fdwn, fup=fup)
-                self._opt_results[line][0] = [
-                    calc.AllStructure(Plate=calc_object_pl[0], Stiffener=calc_object_stf[0], Girder=None,
-                                      main_dict=solver_feedback.with_own_beta(
-                                          chk_calc_obj.get_main_properties()['main dict'],
-                                          line_structure_obj.get_main_properties()['main dict'])),
-                    calc_object_pl[1]]
+                # Built from the line's own structure, so each line keeps its own material, loads and settings.
+                line_fatigue = self._line_fatigue(line)
+                self._opt_results[line][0] = op.create_new_calc_obj(
+                    line_structure_obj, this_x,
+                    None if line_fatigue is None else line_fatigue.get_fatigue_properties(),
+                    fdwn=self._new_fdwn.get(), fup=self._new_fup.get())[0]
 
                 self._update_harmonized_fatigue_result(line, this_x)
             return True
