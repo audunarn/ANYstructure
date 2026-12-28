@@ -777,7 +777,14 @@ class CreateOptimizeCylinderWindow():
         self._initial_cylinder_obj.smsd = self._new_smsd.get()
         self._initial_cylinder_obj.tTsd = self._new_tTsd.get()
         self._initial_cylinder_obj.tQsd = self._new_tQsd.get()
+        cylinder = self._initial_cylinder_obj
+        # A cone's hoop stress that is its pressure's (force input) follows an edited pressure; left at the old
+        # value, the check would add it as an additional stress.
+        follows_pressure = cylinder.geometry == 9 and self._new_shsd.get() == cylinder.shsd \
+            and op.is_cone_pressure_hoop_stress(cylinder)
         self._initial_cylinder_obj.psd = self._new_design_pressure.get()
+        if follows_pressure:
+            self._new_shsd.set(op.cone_pressure_hoop_stress(cylinder))
         self._initial_cylinder_obj.shsd = self._new_shsd.get()
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):

@@ -111,3 +111,74 @@ def test_the_cylinder_return_refuses_after_a_load_change(application, monkeypatc
     before = r4._model(app)
     assert not _returns(tk, app, window, monkeypatch)
     assert r4._model(app) == before
+
+
+# -- 2. cones: the stresses come from the forces and the candidate's geometry, and are not scaled as well -------------
+CONES = ['Unstiffened conical shell (Force input)', 'Unstiffened conical shell (Stress input)']
+
+
+def _cone_stresses(cylinder):
+    """The stresses the forces and the pressure give at the small end of the cone."""
+    shell = cylinder.ShellObj
+    state = cylinder.conical_stress_state(min(shell.cone_r1, shell.cone_r2))
+    return [state[name] for name in ('sasd', 'smsd', 'tTsd', 'tQsd')]
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('domain', CONES, ids=['force', 'stress'])
+def test_a_cone_is_checked_and_installed_with_the_stresses_of_its_forces(application, domain):
+    tk, app = application
+    original = app.new_structure
+
+    def add_structure(*args, **kwargs):
+        if 'Stress' in domain:
+            app._new_shell_stress_or_force.set(2)  # as the radio button does
+            # The main window converts these to forces a thousand times too large (mm); keep the cone passing.
+            app._new_shell_smsd.set(-0.01)
+            app._new_shell_tTsd.set(0.002)
+        return original(*args, **kwargs)
+
+    app.new_structure = add_structure
+    r4._cylinder_line(app, domain)
+    parent = copy.deepcopy(app._line_to_struc['line3'][5])
+    expected = copy.deepcopy(parent)
+    expected.shsd = expected.shsd  # ANYbuckling notes here whether it is the pressure's hoop stress
+    expected.ShellObj.thk = 0.04
+    expected_uf = expected.get_utilization_factors()['Unstiffened conical shell']
+    hoop = expected.get_utilization_factors()['Unstiffened conical shell detailed']['additional shsd']
+    assert (hoop == 0) == ('Force' in domain)
+    if hoop:  # an additional hoop stress given as stress input is scaled with the thickness, as before
+        expected_uf = None
+
+    window = r4._cylinder_window(tk, app, True)
+    r4._single_candidate(window, 40)
+    for fup in (0.0, 0.5, 1.0):
+        window._new_fup.set(fup)
+        window.run_optimizaion()
+        chosen = window._opt_results[0]
+        assert chosen is not None
+        assert [chosen.sasd, chosen.smsd, chosen.tTsd, chosen.tQsd] == pytest.approx(_cone_stresses(chosen), rel=1e-9)
+        checked = chosen.get_utilization_factors()
+        scale = 30 / (30 + fup * 10)
+        assert checked['Unstiffened conical shell detailed']['additional shsd'] == pytest.approx(hoop * scale, abs=1e-6)
+        if expected_uf is not None:
+            assert checked['Unstiffened conical shell'] == pytest.approx(expected_uf, rel=1e-9)
+    uf = checked['Unstiffened conical shell']
+    stresses = [chosen.sasd, chosen.smsd, chosen.tTsd, chosen.tQsd, chosen.shsd]
+    window.save_and_close()
+    installed = app._line_to_struc['line3'][5]
+    assert [installed.sasd, installed.smsd, installed.tTsd, installed.tQsd, installed.shsd] == stresses
+    shown = app.get_color_and_calc_state()['cylinder']['line3']
+    assert shown['Unstiffened conical shell'] == pytest.approx(uf, rel=1e-9)
+
+
+@pytest.mark.gui
+def test_an_edited_pressure_of_a_force_input_cone_is_not_added_twice(application):
+    tk, app = application
+    r4._cylinder_line(app, CONES[0])
+    window = r4._cylinder_window(tk, app, True)
+    r4._single_candidate(window, 40)
+    window._new_design_pressure.set(window._new_design_pressure.get() * 2)
+    window.run_optimizaion()
+    chosen = window._opt_results[0]
+    assert chosen.get_utilization_factors()['Unstiffened conical shell detailed']['additional shsd'] == 0

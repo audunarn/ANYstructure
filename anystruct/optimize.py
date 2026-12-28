@@ -2467,7 +2467,8 @@ def create_new_cylinder_obj(init_obj, x_new, fdwn=1, fup=1):
 
     new_stresses = stress_scaling_cylinder(x_old, x_new_stress_scaling, stress_press, fdwn=fdwn, fup=fup)
     new_obj = copy.deepcopy(init_obj)
-    new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd, new_obj.shsd = new_stresses
+    if not is_conical:
+        new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd, new_obj.shsd = new_stresses
     new_obj.ShellObj.thk = x_new[0][0]
     if is_conical:
         new_obj.ShellObj.set_conical_geometry(new_cone_r1, new_cone_r2, new_cone_length)
@@ -2493,7 +2494,34 @@ def create_new_cylinder_obj(init_obj, x_new, fdwn=1, fup=1):
         if hasattr(new_obj.LongStfObj, 's'):
             _set_mm_attr(new_obj.LongStfObj, 's', x_new[1][0] * 1000.0)
 
+    if is_conical:
+        _set_cone_stresses(init_obj, new_obj, scaled_hoop=new_stresses[4])
+
     return new_obj
+
+
+def cone_pressure_hoop_stress(obj):
+    '''The hoop stress the pressure gives at the small end of a cone, Pa.'''
+    shell = obj.ShellObj
+    return obj.conical_stress_state(min(shell.cone_r1, shell.cone_r2))['shsd']
+
+
+def is_cone_pressure_hoop_stress(obj):
+    '''True if the hoop stress of the cone is that of its pressure (force input), and not an additional one.'''
+    return math.isclose(obj.shsd, cone_pressure_hoop_stress(obj), rel_tol=1e-9, abs_tol=1e-6)
+
+
+def _set_cone_stresses(init_obj, new_obj, scaled_hoop):
+    '''
+    The cone check derives its stresses from the forces, the pressure and the geometry. The candidate holds those of
+    its own geometry at the small end; scaling the present ones as well would be a second, different set. Only an
+    additional hoop stress (stress input) is a stress of its own and is scaled.
+    '''
+    shell = new_obj.ShellObj
+    state = new_obj.conical_stress_state(min(shell.cone_r1, shell.cone_r2))
+    new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd = (state[name] for name in ('sasd', 'smsd', 'tTsd', 'tQsd'))
+    # Assigned after the geometry: ANYbuckling notes at assignment whether this is the pressure's hoop stress.
+    new_obj.shsd = state['shsd'] if is_cone_pressure_hoop_stress(init_obj) else scaled_hoop
 
 
 def _candidate_float(x, index, default=0.0):
