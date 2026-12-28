@@ -1045,14 +1045,14 @@ class CreateOptimizeCylinderWindow():
                                                        CylObj=self._opt_results[0],
                                                        start_x_cyl=350, start_y_cyl=300, text_x=230,
                                                        text_y=110)
-            self._new_sasd.set(self._opt_results[0].sasd)
-            self._new_smsd.set(self._opt_results[0].smsd)
-            self._new_tTsd.set(self._opt_results[0].tTsd)
-            self._new_tQsd.set(self._opt_results[0].tQsd)
+            # The stress entries are the input of the next run and stay; the scaled stresses of the result are said.
             self._new_design_pressure.set(self._opt_results[0].psd)
-            self._new_shsd.set(self._opt_results[0].shsd)
 
-            result_text = 'Optimization result'
+            chosen = self._opt_results[0]
+            result_text = 'Optimization result | Scaled stresses: ' + ', '.join(
+                f'{name} {value / 1e6:g}' for name, value in (
+                    ('sasd', chosen.sasd), ('smsd', chosen.smsd), ('tTsd', chosen.tTsd), ('tQsd', chosen.tQsd),
+                    ('shsd', chosen.shsd))) + ' MPa'
             if self._get_weld_bias_for_optimization() > 0.0:
                 result_text += (
                         ' | Weld bias: '

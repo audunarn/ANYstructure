@@ -259,3 +259,17 @@ def test_the_cylinder_search_uses_the_entered_lengths(application):
     assert chosen is not None
     shell = chosen.ShellObj
     assert (shell.dist_between_rings, shell.length_of_shell, shell.tot_cyl_length) == pytest.approx((2.5, 6, 7))
+
+
+@pytest.mark.gui
+def test_a_second_identical_cylinder_run_gives_the_same_result(application):
+    tk, app = application
+    window = _cylinder_run(tk, app, DOMAIN, {})
+    entered = [window._new_sasd.get(), window._new_smsd.get(), window._new_tTsd.get(), window._new_tQsd.get(),
+               window._new_shsd.get()]
+    first = _stresses(window._opt_results[0])
+    assert first != pytest.approx(entered)  # the thicker shell scales the stresses
+    window.run_optimizaion()
+    assert _stresses(window._opt_results[0]) == pytest.approx(first, rel=1e-12)
+    assert [window._new_sasd.get(), window._new_smsd.get(), window._new_tTsd.get(), window._new_tQsd.get(),
+            window._new_shsd.get()] == entered
