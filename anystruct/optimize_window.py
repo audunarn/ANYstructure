@@ -1367,6 +1367,7 @@ class CreateOptimizeWindow():
             self._new_opt_fl_w.set(round(self._opt_results[0].Stiffener.get_fl_w(), 5))
             self._new_opt_fl_thk.set(round(self._opt_results[0].Stiffener.get_fl_thk(), 5))
         self.draw_properties()
+        self._show_confidence()
         report = self._build_cost_study_report(
             cost_factors=cost_factors,
             result_x=result_x,
@@ -1402,6 +1403,7 @@ class CreateOptimizeWindow():
                 ('Algorithm', self._new_algorithm.get()),
                 (count_label, self._format_study_value(combinations, 0)),
                 ('Elapsed [s]', self._format_study_value(elapsed_seconds, 2)),
+                self._confidence_row(self._opt_results[0]),
             ],
             'geometry': [
                 ('Spacing [mm]', self._format_study_value(result_x[0] * 1000, 2)),
@@ -1596,6 +1598,15 @@ class CreateOptimizeWindow():
         self.run_button.config(text='RUN OPTIMIZATION')
         self.run_button.config(relief="raised")
 
+    def _confidence_row(self, structure):
+        '''(name, text) on the confidence of the buckling usage factor, for the study reports.'''
+        if not self._new_check_buckling_semi_analytical.get():
+            return 'Buckling confidence', 'SemiAnalytical not used'
+        # The optimiser windows hold the pressure in MPa.
+        lines = solver_feedback.confidence_lines(*solver_feedback.panel_low_confidence(
+            op.semi_analytical, copy.deepcopy(structure), self._new_design_pressure.get() * 1000))
+        return 'Buckling confidence', ' '.join(lines) if lines else 'not low'
+
     def _show_confidence(self):
         '''Low confidence of the chosen panel, next to the result.'''
         panels = []
@@ -1669,7 +1680,9 @@ class CreateOptimizeWindow():
         row['web_thk'] = result_x[3] * 1000
         row['fl_w'] = result_x[4] * 1000
         row['fl_thk'] = result_x[5] * 1000
-        row['status'] = 'OK'
+        confidence = self._confidence_row(structure_obj)[1]
+        row['status'] = 'OK, LOW CONFIDENCE' if confidence.startswith('LOW CONFIDENCE') else 'OK'
+        row['confidence'] = confidence
         return row
 
     def _format_study_value(self, value, decimals=3):

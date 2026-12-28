@@ -134,6 +134,12 @@ class NewStructureProperties:
     geometry: Any = None
 
 
+def fea_panel_uf_text(panel, text, separator=' '):
+    '''The usage factor text of an FE result panel, marked when the confidence is low.'''
+    return solver_feedback.marked_uf(text, None, getattr(panel, 'low_confidence', False), uf=panel.usage_factor,
+                                     separator=separator)[0]
+
+
 class Application():
     '''
     The Application class sets up the GUI using Tkinter.
@@ -4044,7 +4050,8 @@ class Application():
                 selected_panel = session.panel(self._fea_selected_panel_id)
             except KeyError:
                 selected_panel = None
-        uf_text = '-' if selected_panel is None or selected_panel.usage_factor is None else f'{selected_panel.usage_factor:.3g}'
+        uf_text = '-' if selected_panel is None or selected_panel.usage_factor is None else \
+            fea_panel_uf_text(selected_panel, f'{selected_panel.usage_factor:.3g}')
         source_text = 'No FE file loaded' if session is None else os.path.basename(session.inp_path)
         line_text = '-'
         domain_text = '-'
@@ -5042,11 +5049,7 @@ class Application():
                 all_obj.lat_press = design_pressure / 1000
                 buckling = all_obj.plate_buckling()
 
-                all_buckling_uf_list = list()
-                for buc_domain, domain_results in buckling.items():
-                    for uf_text, uf_num in domain_results.items():
-                        if buc_domain != 'Local buckling':
-                            all_buckling_uf_list.append(uf_num)
+                all_buckling_uf_list = [uf for _, uf in solver_feedback.prescriptive_usage_factors(buckling)]
                 color_buckling = 'green' if all([uf <= 1 for uf in all_buckling_uf_list]) \
                     else 'red'
                 rec_for_color[current_line]['rp buckling'] = max(all_buckling_uf_list)
@@ -6098,6 +6101,9 @@ class Application():
         if not bool(self._fea_color_code.get()):
             return '#cfd6df'
         failed_check = panel is not None and fe_plate_fields.failed_separate_check(panel) is not None
+        if (not failed_check and panel is not None and panel.usage_factor is not None
+                and getattr(panel, 'low_confidence', False) and panel.usage_factor <= 1):
+            return 'orange'  # a low-confidence pass does not look like an ordinary one
         if failed_check or (panel is not None and panel.usage_factor is not None):
             uf_min, uf_max = self._fea_uf_color_limits()
             value = uf_max if failed_check else max(min(float(panel.usage_factor), uf_max), uf_min)
@@ -6551,7 +6557,7 @@ class Application():
             if self._fea_show_panel_text.get():
                 label_parts.append(field_id.replace('field_', '').replace('cyl_', ''))
             if self._fea_show_uf_text.get() and panel is not None and panel.usage_factor is not None:
-                label_parts.append(f'UF {panel.usage_factor:.2f}')
+                label_parts.append(fea_panel_uf_text(panel, f'UF {panel.usage_factor:.2f}', '\n'))
             if label_parts:
                 centroid = record.get('centroid', (0.0, 0.0, 0.0))
                 normal = record.get('normal', (0.0, 0.0, 1.0))
@@ -7179,7 +7185,7 @@ class Application():
             if self._fea_show_panel_text.get():
                 label_parts.append(field_id.replace('field_', '').replace('cyl_', ''))
             if self._fea_show_uf_text.get() and panel.usage_factor is not None:
-                label_parts.append(f'UF {panel.usage_factor:.2f}')
+                label_parts.append(fea_panel_uf_text(panel, f'UF {panel.usage_factor:.2f}', '\n'))
             if label_parts:
                 ax.text(
                     label_point[0],
@@ -7829,9 +7835,13 @@ class Application():
                                                   text=this_text)
             else:
                 color = state['color code']['lines'][line]['rp uf color']
+                uf = state['color code']['lines'][line]['rp uf']
+                this_text, color = solver_feedback.marked_uf(
+                    str(round(uf, 2)), color, self._new_buckling_method.get() == 'SemiAnalytical S3/U3' and
+                    state.get('SemiAnalytical', {}).get(line, {}).get('low confidence'), uf=uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
-                                                  text=round(state['color code']['lines'][line]['rp uf'], 2))
+                                                  text=this_text)
 
         elif self._new_colorcode_utilization.get() == True and self._new_buckling_method.get() == 'SemiAnalytical S3/U3':
             if line in self._line_to_struc and self._line_to_struc[line][5] is not None:
@@ -7855,8 +7865,8 @@ class Application():
                         uf = semi_analytical.get('buckling UF', float('inf'))
                         color = utilization_color(uf)
                         this_text = 'buc UF=' + str(round(uf, 3))
-                    if semi_analytical.get('low confidence'):
-                        this_text += ' LOW CONFIDENCE'
+                    this_text, color = solver_feedback.marked_uf(this_text, color,
+                                                                 semi_analytical.get('low confidence'), uf=uf)
                 else:
                     color = 'red'
                     this_text = semi_analytical_valid.get('valid label', 'invalid')
@@ -8014,9 +8024,8 @@ class Application():
                         semi_analytical_colors.get('ultimate', 'red') == 'green'
                     ]) else 'red'
                     this_text = 'max UF=' + str(round(total_uf, 3))
-                    if semi_analytical.get('low confidence'):
-                        color = solver_feedback.shown_color(color, True)
-                        this_text += ' LOW CONFIDENCE'
+                    this_text, color = solver_feedback.marked_uf(this_text, color,
+                                                                 semi_analytical.get('low confidence'))
                 else:
                     color = 'red'
                     this_text = semi_analytical_valid.get('valid label', 'invalid')
@@ -8337,6 +8346,14 @@ class Application():
                                                     font=self._text_size["Text 9 bold"],
                                                     anchor='nw', fill=color_buckling)
 
+                    sniped_uf = buckling['Local buckling'].get('Sniped end plate yield')
+                    if sniped_uf is not None:
+                        self._result_canvas.create_text(
+                            [x, (y + (start_y + 8) * dy) * 1],
+                            text=f'Plate yield at the sniped stiffener end, UF: {sniped_uf:.3f}',
+                            font=self._text_size["Text 9 bold"], anchor='nw',
+                            fill='red' if sniped_uf > 1 else 'green')
+
                     gweb = round(buckling['Local buckling']['Girder'][0], 3)  # *1000
                     gfl = round(buckling['Local buckling']['Girder'][1], 3)  # *1000
                     self._result_canvas.create_text([x + dx * x_mult, (y + (start_y + 6) * dy) * 1],
@@ -8410,17 +8427,19 @@ class Application():
                                 ultimate_uf_txt = 'invalid/unsupported'
 
                             semi_analytical_low = semi_analytical_is_valid and semi_analytical.get('low confidence')
-                            if semi_analytical_low:
-                                buckling_uf_txt += '  LOW CONFIDENCE'
-                                ultimate_uf_txt += '  LOW CONFIDENCE'
+                            buckling_uf_txt, buckling_uf_color = solver_feedback.marked_uf(
+                                buckling_uf_txt, semi_analytical_colors.get('buckling', 'red'), semi_analytical_low,
+                                separator='  ')
+                            ultimate_uf_txt, ultimate_uf_color = solver_feedback.marked_uf(
+                                ultimate_uf_txt, semi_analytical_colors.get('ultimate', 'red'), semi_analytical_low,
+                                separator='  ')
 
                             self._result_canvas.create_text(
                                 [x * 1, (y + (start_y + line_offset) * dy) * 1],
                                 text='Buckling UF SemiAnalytical S3/U3: ' + buckling_uf_txt,
                                 font=self._text_size["Text 9 bold"],
                                 anchor='nw',
-                                fill=solver_feedback.shown_color(semi_analytical_colors.get('buckling', 'red'),
-                                                                 semi_analytical_low),
+                                fill=buckling_uf_color,
                             )
                             line_offset += 1
 
@@ -8429,8 +8448,7 @@ class Application():
                                 text='Ultimate UF SemiAnalytical S3/U3: ' + ultimate_uf_txt,
                                 font=self._text_size["Text 9 bold"],
                                 anchor='nw',
-                                fill=solver_feedback.shown_color(semi_analytical_colors.get('ultimate', 'red'),
-                                                                 semi_analytical_low),
+                                fill=ultimate_uf_color,
                             )
                             line_offset += 1
 

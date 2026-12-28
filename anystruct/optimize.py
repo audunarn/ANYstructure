@@ -18,13 +18,13 @@ try:
     import anystruct.helper as hlp
     import anystruct.calculate_semianalytical as semi_analytical
     from anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
-    from anystruct.solver_feedback import solver_has_design_yield
+    from anystruct.solver_feedback import prescriptive_usage_factors, solver_has_design_yield
 except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.calculate_semianalytical as semi_analytical
     from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
-    from ANYstructure.anystruct.solver_feedback import solver_has_design_yield
+    from ANYstructure.anystruct.solver_feedback import prescriptive_usage_factors, solver_has_design_yield
 
 
 DEFAULT_USE_SEMIANALYTICAL_SPEED_STAGING = True
@@ -1881,6 +1881,8 @@ def _with_design_yield_usage(rows, vectors, predict):
         buckling, ultimate, valid, acceptance = vectors[idx, 0:4]
         if valid != 1 or acceptance == 1 or min(buckling, ultimate) >= acceptance:
             continue
+        if acceptance < 1 and solver_has_design_yield(semi_analytical):
+            continue  # the solver's vectors already are the design check
         if has_lateral_pressure(structure, lat_press):
             index.append(idx)
             reduced_rows.append(([with_design_yield(structure, 1.0 / acceptance), None], lat_press))
@@ -1903,8 +1905,6 @@ def _predict_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87,
         return [_solve_semi_analytical_uf(item, press, 1.0, selected_method, cache) for item, press in rows]
 
     vector = _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance, selected_method, cache)
-    if solver_has_design_yield(semi_analytical):
-        return np.asarray(vector, dtype=float)
     return _with_design_yield_usage([(calc_object, lat_press)], [vector], predict)[0]
 
 
@@ -1920,10 +1920,7 @@ def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
         return [_solve_semi_analytical_uf(item, press, acceptance, cache=cache) for item, press in rows]
 
     rows = [(calc_object, lat_press) for calc_object, _x, lat_press in to_run]
-    vectors = predict(rows, default_acceptance)
-    if solver_has_design_yield(semi_analytical):
-        return np.array(vectors, dtype=float)
-    return _with_design_yield_usage(rows, vectors, predict)
+    return _with_design_yield_usage(rows, predict(rows, default_acceptance), predict)
 
 
 def _solve_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87, selected_method=None, cache=None):
@@ -2193,12 +2190,12 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
     # Buckling
     if chk[3]:
         buckling_results = calc_object[0].plate_buckling(optimizing=True)
-        res = [buckling_results['Plate']['Plate buckling'], ]
-        for val in buckling_results['Stiffener'].values():
-            res.append(val)
-        for val in buckling_results['Girder'].values():
-            res.append(val)
-        buckling_results = res
+        buckling_results = [uf for _, uf in prescriptive_usage_factors(buckling_results)]
+        if calc_object[0].Stiffener is not None and all(uf <= 1 for uf in buckling_results) \
+                and calc_object[0].stf_end_support != 'Continuous':
+            # The plate alone at a sniped end is only checked by the ordinary run.
+            buckling_results = [uf for _, uf in prescriptive_usage_factors(calc_object[0].plate_buckling())]
+
         all_checks[3] = max(buckling_results)
         if not all([uf <= 1 for uf in buckling_results]):
             if print_result:

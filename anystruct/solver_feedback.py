@@ -39,6 +39,44 @@ def with_own_beta(shared_main_dict, own_main_dict):
     return main_dict
 
 
+# -- prescriptive RP-C201 usage factors -----------------------------------------------------------------------------
+_PRESCRIPTIVE_USAGE = {
+    'Plate': ('Plate buckling',),
+    'Stiffener': ('Overpressure plate side', 'Overpressure stiffener side', 'Resistance between stiffeners',
+                  'Shear capacity'),
+    'Girder': ('Overpressure plate side', 'Overpressure girder side', 'Shear capacity'),
+    'Local buckling': ('Sniped end plate yield',),
+}
+# Dimensions in mm and texts, not usage factors.
+_NOT_USAGE = {('Local buckling', 'Stiffener'), ('Local buckling', 'Girder'),
+              ('Local buckling', 'Torsional buckling beta')}
+
+
+def _holds_a_number(value):
+    if isinstance(value, dict):
+        return any(map(_holds_a_number, value.values()))
+    if isinstance(value, (list, tuple)):
+        return any(map(_holds_a_number, value))
+    return not isinstance(value, (str, bool, type(None)))
+
+
+def prescriptive_usage_factors(buckling):
+    """[((group, name), usage factor)] of a prescriptive result. An unknown numeric entry raises ValueError."""
+    factors = []
+    for group, entries in buckling.items():
+        if not isinstance(entries, dict):
+            if group == 'Local buckling' and entries == 0:  # optimising runs
+                continue
+            entries = {'': entries}
+        for name, value in entries.items():
+            if name in _PRESCRIPTIVE_USAGE.get(group, ()):
+                factors.append(((group, name), value))
+            elif (group, name) not in _NOT_USAGE and _holds_a_number(value):
+                raise ValueError(f"Unknown entry '{group}' / '{name}' in the buckling result: not known whether it "
+                                 "is a usage factor.")
+    return factors
+
+
 def solver_has_design_yield(solver):
     """True when the solver's optimisation vectors already are the fy / gamma_M check under pressure."""
     return hasattr(solver, '_design_yield_usage')
@@ -116,6 +154,17 @@ def shown_color(color, low):
     return 'orange' if low and color == 'green' else color
 
 
+def marked_uf(text, color, low, uf=None, separator=' '):
+    """(label, colour) of a shown usage factor: every label and colour of a SemiAnalytical result goes through here.
+
+    Without uf, the colour 'green' tells that the factor passes.
+    """
+    if not low:
+        return text, color
+    passes = color == 'green' if uf is None else uf <= 1
+    return text + separator + 'LOW CONFIDENCE', 'orange' if passes else color
+
+
 def combine_confidence(solves):
     """(low, reasons) of several solver result dictionaries: low if any of them is."""
     low = [solved for solved in solves if solved.get('confidence') == 'low']
@@ -153,8 +202,8 @@ def run_in_background(widget, work, done, poll_ms=100):
     def target():
         try:
             outcome.append(work())
-        except Exception as err:
-            outcome.append(f'The confidence of the result could not be checked: {err}')
+        except BaseException as err:  # also SystemExit and the like: the window must say so
+            outcome.append(f'The confidence of the result could not be checked: {type(err).__name__}: {err}')
 
     gc.collect()  # so that dead Tk objects are not finalised in the worker thread
     thread = threading.Thread(target=target, daemon=True)

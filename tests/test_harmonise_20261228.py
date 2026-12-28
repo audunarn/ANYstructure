@@ -9,6 +9,7 @@ from anystruct import example_data as ex
 from anystruct import optimize as op
 from anystruct import optimize_multiple_window as multiple
 
+STOCKY = 'eq. 7.35 (stocky plates)'
 DELTAS = np.array([0.05, 0.004, 0.05, 0.002, 0.05, 0.004])
 STIFFENED = dict(ex.obj_dict, **{'puls stiffener end': ['Continuous', '']})
 CHECKS = {'prescriptive': (True, True, True, False, False, False, False, False, False, False),
@@ -70,7 +71,9 @@ def test_harmonising_gives_every_line_the_same_panel(checks, keep_spacing, monke
     window.get_pressure_input = lambda line: {'lateral pressure': pressures[line], 'fatigue pressure': None,
                                               'fatigue object': None, 'slamming pressure': 0}
 
+    window._line_to_struc['line2'][0]._torsional_buckling_beta = STOCKY
     assert window.opt_harmonizer_historic() is True
+    assert [window._opt_results[line][0]._torsional_buckling_beta for line in pressures] == ['1.0', STOCKY]
     chosen = [window._opt_results[line][0] for line in pressures]
     assert all(isinstance(item, calc.AllStructure) for item in chosen)
     dimensions = [(item.Plate.get_pl_thk(), item.Stiffener.get_web_h(), item.Stiffener.get_web_thk(),

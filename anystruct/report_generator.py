@@ -35,14 +35,8 @@ except ModuleNotFoundError:
 
 
 def highest_buckling_utilization(buckling):
-    '''Largest prescriptive usage factor. 'Local buckling' holds dimensions and texts, not usage factors.'''
-    utilizations = list()
-    for key, val in buckling.items():
-        if key == 'Local buckling':
-            continue
-        for uf in val.values():
-            utilizations.extend(uf if isinstance(uf, (list, tuple)) else [uf])
-    return max(utilizations)
+    '''Largest prescriptive usage factor, None without any.'''
+    return max((value for _, value in solver_feedback.prescriptive_usage_factors(buckling)), default=None)
 
 
 def semi_analytical_warning_lines(semi_analytical):
@@ -204,6 +198,12 @@ class LetterMaker(object):
                     struc_obj = line_structure.structure(line_bundle)
                     fo = line_structure.fatigue(line_bundle)
                     pressure = self.data.highest_pressures[line]['normal']/1000
+                    # Room for the whole block on this page (about 15 lines, and the warnings).
+                    warnings = semi_analytical_warning_lines(result_state.get('SemiAnalytical', {}).get(line, {})) \
+                        if self.data.buckling_method == 'SemiAnalytical S3/U3' else []
+                    if vpos - 12 * (15 + len(warnings)) < 20:
+                        self.c.showPage()
+                        vpos = 950 - delta
                     textobject = self.c.beginText()
                     textobject.setTextOrigin(30,vpos)
                     textobject.setFont("Helvetica-Oblique", 10)
@@ -284,15 +284,13 @@ class LetterMaker(object):
                     if self.data.buckling_method == 'DNV-RP-C201 - prescriptive':
                         textobject.setFillColor('red') if result_state['colors'][line]['buckling'] == 'red' \
                             else textobject.setFillColor('black')
-                        buc_util = [highest_buckling_utilization(result_state['buckling'][line])]
+                        buc_util = highest_buckling_utilization(result_state['buckling'][line])
                         textobject.textLine('Torsional buckling beta used: ' +
                                             solver_feedback.beta_used_text(result_state['buckling'][line]))
-
-                        textobject.textLine('Highest buckling utilization DNV-RP-C203: '+
-                                            str(round(max(buc_util),2))+
-                                            ' -> '+'OK' if max(buc_util) < 1 else
-                                            'Highest buckling utilization DNV-RP-C203: '+
-                                            str(round(max(buc_util),2))+' -> '+'NOT OK')
+                        textobject.textLine(
+                            'Highest buckling utilization DNV-RP-C201: ' +
+                            ('not calculated' if buc_util is None else
+                             str(round(buc_util, 2)) + ' -> ' + ('OK' if buc_util < 1 else 'NOT OK')))
                     elif self.data.buckling_method == 'SemiAnalytical S3/U3':
                         puls_method = line_structure.plate(line_bundle).get_puls_method()
                         puls_method = 'ultimate' if str(puls_method).lower() in ['2', 'ultimate'] else 'buckling'
@@ -392,6 +390,8 @@ class LetterMaker(object):
                     textobject.setFillColor('black')
                     self.c.drawText(textobject)
                     vpos -= 10
+                    # The next block starts below this one.
+                    vpos = min(vpos, textobject.getY() + delta - 12)
                 else:
                     cyl_obj = line_structure.cylinder(line_bundle)
                     textobject = self.c.beginText()
@@ -900,7 +900,7 @@ class LetterMaker(object):
                 pressure = round(self.data.highest_pressures[line]['normal'] / 1000, 0)
 
                 try:
-                    buckling_uf = str(round(max(result_state['buckling'][line]), 2))
+                    buckling_uf = str(round(highest_buckling_utilization(result_state['buckling'][line]), 2))
                 except (TypeError, KeyError, ValueError):
                     buckling_uf = None
 
