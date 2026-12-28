@@ -1,4 +1,5 @@
 """Findings of the review of the old optimiser faults (FINAL-r1 of review-asof), 2026-12-28."""
+import copy
 import math
 
 import pytest
@@ -54,8 +55,10 @@ def _toplevels(window):
 @pytest.mark.gui
 @pytest.mark.parametrize('kind', ['single', 'cylinder'])
 @pytest.mark.parametrize('closing', ['cancel', 'destroy', 'run'])
-def test_the_grab_comes_back_when_the_cost_window_closes(application, kind, closing):
+def test_the_grab_comes_back_when_the_cost_window_closes(application, kind, closing, monkeypatch):
     tk, app = application
+    failed = []  # Tk only prints what a button's callback raises
+    monkeypatch.setattr(app._parent, 'report_callback_exception', lambda *error: failed.append(error[1]))
     window = _open(tk, app, kind)
     window._show_cost_study_report = lambda report: None
     assert _descendants_grab(window) == str(window._frame)
@@ -70,6 +73,7 @@ def test_the_grab_comes_back_when_the_cost_window_closes(application, kind, clos
     else:
         child.destroy()  # also what the close box of the window does
     assert _descendants_grab(window) == str(window._frame)
+    assert not failed and not app.messages, (failed, app.messages)
 
 
 def _change(app, what):
@@ -256,6 +260,41 @@ def test_the_cylinder_search_uses_the_stress_scaling_factors(application, algori
     ratio = results[1.0][2] / before[2]  # torsion scales with the shell thickness
     assert ratio == pytest.approx(30 / 40)
     assert results[0.5][2] / before[2] == pytest.approx(30 / (30 + 0.5 * 10))
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('algorithm', ['anysmart', 'scipy_de cylinder'])
+def test_the_cylinder_search_accepts_candidates_by_the_scaled_stresses(application, algorithm):
+    """Loads that the thicker shell carries with the full stress reduction, and not without any."""
+    tk, app = application
+    window = _open(tk, app, 'cylinder')  # one candidate: 30 -> 40 mm shell
+    window._new_algorithm.set(algorithm)
+    window._new_algorithm_random_trials.set(10)
+    window._new_fdwn.set(0.0)
+    entries = [window._new_sasd, window._new_smsd, window._new_tTsd, window._new_tQsd]
+    base = [entry.get() for entry in entries]
+    scaled = {}
+    for fup in (0.0, 1.0):
+        window._new_fup.set(fup)
+        window.run_optimizaion()
+        scaled[fup] = window._opt_results[0]
+
+    def passes(cylinder, factor):
+        candidate = copy.deepcopy(cylinder)
+        candidate.sasd, candidate.smsd = candidate.sasd * factor, candidate.smsd * factor
+        candidate.tTsd, candidate.tQsd = candidate.tTsd * factor, candidate.tQsd * factor
+        return candidate.get_utilization_factors(optimizing=True)[0]
+
+    factor = next(factor for factor in (1.05 ** step for step in range(1, 200))
+                  if passes(scaled[1.0], factor) and not passes(scaled[0.0], factor))
+    for entry, value in zip(entries, base):
+        entry.set(value * factor)
+    found = {}
+    for fup in (0.0, 1.0):
+        window._new_fup.set(fup)
+        window.run_optimizaion()
+        found[fup] = window._opt_results[0] is not None
+    assert found == {0.0: False, 1.0: True}
 
 
 def test_the_factors_of_a_cylinder_candidate_default_to_the_full_ratio():
