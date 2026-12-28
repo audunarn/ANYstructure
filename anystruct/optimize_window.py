@@ -1305,6 +1305,7 @@ class CreateOptimizeWindow():
         tk.Button(cost_window, text='Cancel', command=cost_window.destroy, bg='white') \
             .place(x=220, y=110, width=90)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
         self.cost_study_button.config(state=tk.DISABLED)
@@ -1503,6 +1504,7 @@ class CreateOptimizeWindow():
             pass
         return 'T'
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         function for button
@@ -1790,6 +1792,7 @@ class CreateOptimizeWindow():
                 fg='red',
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),

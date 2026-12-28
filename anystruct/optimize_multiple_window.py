@@ -4,7 +4,7 @@ from _tkinter import TclError
 from tkinter.ttk import Progressbar
 from tkinter import messagebox
 from tkinter.filedialog import askopenfilenames
-from multiprocessing import Pool, cpu_count
+from multiprocessing import Pool, cpu_count, current_process
 import copy
 import os
 import numpy as np
@@ -824,6 +824,7 @@ class CreateOptimizeMultipleWindow():
         return {'lateral pressure': lateral_press, 'fatigue pressure': fat_press,
                 'slamming pressure': slamming_pressure, 'fatigue object': fat_obj}
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         Function when pressing the optimization botton inside this window.
@@ -1014,7 +1015,7 @@ class CreateOptimizeMultipleWindow():
                     fdwn = self._new_fdwn.get()
                     fup = self._new_fup.get()
 
-                    calc_object_stf = op.create_new_calc_obj(
+                    calc_object_stf = None if chk_calc_obj.Stiffener is None else op.create_new_calc_obj(
                         chk_calc_obj.Stiffener,
                         x,
                         None if fat_obj is None else fat_obj.get_fatigue_properties(),
@@ -1055,8 +1056,11 @@ class CreateOptimizeMultipleWindow():
         # END ML calc
 
         processes = max(cpu_count() - 1, 1)
-        with Pool(processes) as my_process:
-            res_pre = my_process.map(helper_harmonizer_multi, iterator)
+        if current_process().daemon:  # a worker of another pool may not start processes
+            res_pre = [helper_harmonizer_multi(item) for item in iterator]
+        else:
+            with Pool(processes) as my_process:
+                res_pre = my_process.map(helper_harmonizer_multi, iterator)
 
         after_multirun_check_ok = list()
         for res in res_pre:
@@ -1372,7 +1376,8 @@ class CreateOptimizeMultipleWindow():
                     up_gl_gt.append(ml_input)
                     up_gl_gt_idx.append(idx)
             else:
-                if op._is_integrated_puls_boundary(calc_object[0].Stiffener.get_puls_boundary()):
+                if op._is_integrated_puls_boundary(
+                        (calc_object[0].Stiffener or calc_object[0].Plate).get_puls_boundary()):
                     sp_int.append(ml_input)
                     sp_int_idx.append(idx)
                 else:
@@ -1425,34 +1430,13 @@ class CreateOptimizeMultipleWindow():
 
     def _predict_semi_analytical_for_to_run(self, to_run):
         """
-        Predict built-in SemiAnalytical UF results for harmonizer candidate objects.
+        Predict built-in SemiAnalytical UF results for harmonizer candidate objects, as the optimiser does it.
 
         Returns columns [buckling_uf, ultimate_uf, valid_prediction, acceptance].
         U3 reuses this GUI slot through the runtime S3/U3 adapter.
         """
-        sort_again = np.full([len(to_run), 4], float('inf'), dtype=float)
-        sort_again[:, 2] = 0
-        sort_again[:, 3] = 0.87
-
-        try:
-            if hasattr(op.semi_analytical, 'predict_anystructure_uf_batch'):
-                return op.semi_analytical.predict_anystructure_uf_batch(
-                    to_run,
-                    default_acceptance=0.87,
-                    cache={},
-                )
-        except Exception:
-            pass
-
-        local_cache = {}
-        for idx, (calc_object, x, lat_press) in enumerate(to_run):
-            sort_again[idx, 0:4] = op._predict_semi_analytical_uf(
-                calc_object,
-                lat_press,
-                cache=local_cache,
-            )
-
-        return sort_again
+        processes = getattr(self, '_new_processes', None)
+        return op._solve_semi_analytical_candidates(to_run, 0.87, None if processes is None else processes.get())
 
     def _predict_ml_numeric_for_to_run(self, to_run):
         """
@@ -1487,7 +1471,8 @@ class CreateOptimizeMultipleWindow():
                 else:
                     key = 'up_glgt'
             else:
-                if op._is_integrated_puls_boundary(calc_object[0].Stiffener.get_puls_boundary()):
+                if op._is_integrated_puls_boundary(
+                        (calc_object[0].Stiffener or calc_object[0].Plate).get_puls_boundary()):
                     key = 'sp_int'
                 else:
                     key = 'sp_glgt'
@@ -1592,7 +1577,7 @@ class CreateOptimizeMultipleWindow():
         fatigue_obj = self._line_fatigue(line)
         if fatigue_obj is not None:
             self._opt_results[line][2] = opt.create_new_calc_obj(
-                init_obj=self._line_stiffener(line),
+                init_obj=self._line_stiffener(line) or self._line_structure(line).Plate,
                 x=x,
                 fat_dict=fatigue_obj.get_fatigue_properties())[1]
         else:

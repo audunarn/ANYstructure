@@ -5,7 +5,7 @@ import itertools as it
 import time
 import random
 import copy
-from multiprocessing import Pool, cpu_count
+from multiprocessing import Pool, cpu_count, current_process
 import math
 from math import floor
 from matplotlib import pyplot as plt
@@ -18,12 +18,14 @@ try:
     import anystruct.helper as hlp
     import anystruct.calculate_semianalytical as semi_analytical
     from anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from anystruct import solver_feedback
     from anystruct.solver_feedback import prescriptive_usage_factors, solver_has_design_yield
 except ModuleNotFoundError:
     import ANYstructure.anystruct.calc_structure as calc
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.calculate_semianalytical as semi_analytical
     from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, with_design_yield
+    from ANYstructure.anystruct import solver_feedback
     from ANYstructure.anystruct.solver_feedback import prescriptive_usage_factors, solver_has_design_yield
 
 
@@ -82,6 +84,23 @@ def _deactivate_non_prescriptive_girder_buckling(const_chk):
     return tuple(checks)
 
 
+# Searches that check one candidate at a time without a predictor, and whose result is built from an AllStructure
+# as if it were a Structure: they can only fail, with every buckling method.
+_BROKEN_SEARCHES = ('random', 'random_no_delta', 'anydetail')
+
+
+def _buckling_method_of(const_chk):
+    for index, name in ((7, 'SemiAnalytical S3/U3'), (8, 'ML-CL'), (9, 'ML-Numeric (PULS based)')):
+        if len(const_chk) > index and const_chk[index]:
+            return name
+    return 'DNV-RP-C201 - prescriptive'
+
+
+def _refuse_search(algorithm, const_chk):
+    raise ValueError(f"The '{algorithm}' algorithm cannot give a result with the buckling method "
+                     f"'{_buckling_method_of(const_chk)}'. Use 'anysmart' or 'scipy_de'.")
+
+
 def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lateral_pressure=None,
                      deltas=None, algorithm='anysmart', trials=30000, side='p',
                      const_chk=(True, True, True, True, True, True, True, False, False, False),
@@ -105,6 +124,12 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
     builtup_stiffener:
         If True, include web-to-flange weld consumables for built-up stiffeners.
     """
+    if not cylinder:
+        if is_geometric and algorithm not in ('anysmart', 'scipy_de'):
+            _refuse_search(algorithm, const_chk)  # it would report "nothing found" without any check
+        if algorithm in _BROKEN_SEARCHES and _buckling_method_of(const_chk) != 'DNV-RP-C201 - prescriptive':
+            _refuse_search(algorithm, const_chk)
+
     if puls_sheet is not None:
         raise NotImplementedError(
             "External Excel-sheet PULS optimization was removed. Use the built-in SemiAnalytical replacement, "
@@ -136,7 +161,7 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
     # Initial filtering is only safe when the objective is a single monotonic
     # quantity: pure weight or pure weld consumables. Mixed normalized
     # objectives need the full valid set before a candidate can be rejected.
-    if use_weight_filter and not cylinder and (
+    if use_weight_filter and not cylinder and algorithm not in _BROKEN_SEARCHES and (
             cost_factors is not None or weld_bias <= 0.0 or weld_bias >= 1.0):
 
         if is_geometric or algorithm == 'pso':
@@ -257,6 +282,7 @@ def any_optimize_loop(min_var, max_var, deltas, initial_structure_obj, lateral_p
     :param max:
     :return:
     '''
+    _refuse_search('anydetail', const_chk)
     ass_var = []
     plot_x, plot_y = [], []
     plt.xlabel('#')
@@ -532,7 +558,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
                                                weld_metric, cost_factors])
             for dummy in range(10000)
         ]
-        pool_processes = max(cpu_count() - 1, 1) if processes is None else int(processes)
+        pool_processes = _pool_processes(processes, len(to_check))
         if pool_processes == 1:
             res_pre = [any_constraints_cylinder(*args) for args in to_check]
         else:
@@ -560,7 +586,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
                                                   None, None, 0, 1, 0.5, None, weld_bias, builtup_stiffener,
                                                   weld_metric, cost_factors]))
 
-    pool_processes = max(cpu_count() - 1, 1) if processes is None else int(processes)
+    pool_processes = _pool_processes(processes, len(final_comb_inc_weight))
     if pool_processes == 1:
         res_pre = [any_constraints_cylinder(*args) for args in final_comb_inc_weight]
     else:
@@ -1910,7 +1936,8 @@ def _predict_semi_analytical_uf(calc_object, lat_press, default_acceptance=0.87,
 
 def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
     """
-    The same as _predict_semi_analytical_uf for a list of (calc_object, x, lat_press).
+    The same as _predict_semi_analytical_uf for a list of (calc_object, x, lat_press). Both pass through
+    _with_design_yield_usage; no other module asks the solver for an acceptance vector.
     """
     cache = {}
 
@@ -1923,12 +1950,22 @@ def _predict_semi_analytical_uf_batch(to_run, default_acceptance):
     return _with_design_yield_usage(rows, predict(rows, default_acceptance), predict)
 
 
+def _pool_processes(processes, jobs):
+    """
+    The number of processes for independent jobs; 1 means: run them here. A daemonic process (a worker of another
+    pool) may not start processes, and one job needs none. processes None means all but one CPU.
+    """
+    if jobs < 2 or current_process().daemon:
+        return 1
+    return max(cpu_count() - 1, 1) if processes is None else max(int(processes), 1)
+
+
 def _solve_semi_analytical_candidates(to_run, default_acceptance, processes):
     """
     _predict_semi_analytical_uf_batch, shared between the chosen number of processes. The solves take nearly all of
     the time of a SemiAnalytical optimisation and do not depend on each other.
     """
-    if not processes or processes <= 1 or len(to_run) < 2 * processes:
+    if not processes or len(to_run) < 2 * processes or _pool_processes(processes, len(to_run)) == 1:
         return _predict_semi_analytical_uf_batch(to_run, default_acceptance)
     # Small parts, because the time of one solve varies by a factor of ten and more.
     size = max(1, len(to_run) // (8 * processes))
@@ -2205,7 +2242,8 @@ def any_constraints_all(x, obj, lat_press, init_weight, side='p', chk=(True, Tru
     if chk[3]:
         buckling_results = calc_object[0].plate_buckling(optimizing=True)
         buckling_results = [uf for _, uf in prescriptive_usage_factors(buckling_results)]
-        if calc_object[0].Stiffener is not None and all(uf <= 1 for uf in buckling_results) \
+        if solver_feedback.SNIPED_END_YIELD_GOVERNS and calc_object[0].Stiffener is not None \
+                and all(uf <= 1 for uf in buckling_results) \
                 and calc_object[0].stf_end_support != 'Continuous':
             # The plate alone at a sniped end is only checked by the ordinary run.
             buckling_results = [uf for _, uf in prescriptive_usage_factors(calc_object[0].plate_buckling())]
@@ -3409,9 +3447,7 @@ def get_filtered_results(iterable_all, init_stuc_obj, lat_press, init_filter_wei
 
     iter_var = tuple(iter_var)
 
-    if processes is None:
-        processes = max(cpu_count() - 1, 1)
-
+    processes = _pool_processes(processes, len(iter_var))
     if processes == 1:
         res_pre = [any_constraints_all(*args) for args in iter_var]
     else:
@@ -3672,6 +3708,7 @@ def get_random_result(obj, lat_press, min_var, max_var, deltas, trials=10000, si
     '''
     Return random results
     '''
+    _refuse_search('random', const_chk)
     try:
         weld_bias = min(max(float(weld_bias), 0.0), 1.0)
     except Exception:
@@ -3718,6 +3755,7 @@ def get_random_result_no_bounds(obj, lat_press, min_var, max_var, trials=10000, 
     '''
     Return random results, ignoring the deltas
     '''
+    _refuse_search('random_no_delta', const_chk)
     try:
         weld_bias = min(max(float(weld_bias), 0.0), 1.0)
     except Exception:

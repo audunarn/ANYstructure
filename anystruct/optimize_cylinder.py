@@ -10,6 +10,10 @@ from tkinter.filedialog import askopenfilenames
 from multiprocessing import cpu_count
 
 try:
+    from anystruct import solver_feedback
+except ModuleNotFoundError:
+    from ANYstructure.anystruct import solver_feedback
+try:
     import anystruct.main_application as main_application
     import anystruct.optimize as op
     import anystruct.example_data as test
@@ -1003,6 +1007,7 @@ class CreateOptimizeCylinderWindow():
         table_frame.columnconfigure(2, weight=1)
         table_frame.rowconfigure(0, weight=1)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self):
         '''
         function for button

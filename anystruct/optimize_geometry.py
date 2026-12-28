@@ -882,6 +882,7 @@ class CreateOptGeoWindow():
         #         return
         self.draw_select_canvas(opt_results=self._geo_results)
 
+    @solver_feedback.errors_shown('Optimisation')
     def run_optimizaion(self, load_pre=False, save_results=False, harmonize=False):
         '''
         Function when pressing the optimization botton inside this window.
