@@ -141,6 +141,14 @@ def test_fe_session_names_the_low_confidence_panels():
     assert '1 panel(s)' in session.diagnostics[0] and session.diagnostics[0].endswith('F1')
 
 
+def test_the_refinement_check_that_never_runs_is_not_given_as_a_reason():
+    feedback = _feedback()
+    reasons = ['single:mode-convergence:not-run', 'mode-convergence:not-run', 'continuation-lost-stability',
+               'something-new']
+    assert feedback.plain_reasons(reasons) == ['The load path lost stability during the calculation.', 'something-new']
+    assert not any('finer solution basis' in line for line in feedback.confidence_lines(True, reasons))
+
+
 # -- the second solve with fy / gamma_M in the optimiser ------------------------------------------------------------
 def test_optimiser_does_not_repeat_the_design_yield_solve(monkeypatch):
     from anystruct import optimize as op

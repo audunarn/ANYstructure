@@ -61,7 +61,6 @@ _PLAIN = {
     'continuation-lost-stability': 'The load path lost stability during the calculation.',
     'usage-order:ultimate-exceeds-buckling':
         'The ultimate usage factor is above the buckling usage factor, which should not happen.',
-    'mode-convergence:not-run': 'The check with a finer solution basis was not run.',
     'mode-convergence:non-valid-refined-basis': 'The check with a finer solution basis did not give a result.',
     'mode-convergence:unavailable': 'The effect of a finer solution basis is unknown.',
     'axial-stress-envelope:unequal-ends':
@@ -72,6 +71,8 @@ _PLAIN = {
 }
 _END_LABELS = ('compression-end', 'tension-end', 'more-compressed-end', 'less-compressed-end', 'single')
 _DRIFT = 'mode-convergence:max-drift='
+# True for every panel in ANYstructure, which never runs that check; shown, it would hide the real reason.
+_NOT_SHOWN = 'mode-convergence:not-run'
 
 
 def _code(reason):
@@ -97,7 +98,8 @@ def plain_reason(reason):
 
 def plain_reasons(reasons):
     """Plain texts without repeats, the panel-wider-than-long warning first."""
-    ordered = sorted(reasons, key=lambda reason: _code(reason) != WIDER_THAN_LONG)
+    shown = [reason for reason in reasons if _code(reason) != _NOT_SHOWN]
+    ordered = sorted(shown, key=lambda reason: _code(reason) != WIDER_THAN_LONG)
     return list(dict.fromkeys(plain_reason(reason) for reason in ordered))
 
 
