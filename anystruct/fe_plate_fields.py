@@ -1053,7 +1053,7 @@ def calculate_field_buckling(
             # reports ``available`` differently.
             result_record["available"] = selected_uf is not None or api_available
             result_record["usage_factor"] = selected_uf
-            result_record["low_confidence"] = _low_confidence(buckling_result)
+            result_record["low_confidence"] = _low_confidence(result_record)  # as the session flag
             if selected_uf is None and isinstance(buckling_result, dict):
                 result_record["error"] = str(
                     buckling_result.get("error")

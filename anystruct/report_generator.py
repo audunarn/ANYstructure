@@ -1,6 +1,7 @@
 #Making reports for the project
 
-import textwrap
+from reportlab.lib.utils import simpleSplit
+from reportlab.pdfbase.pdfmetrics import stringWidth
 import time
 from reportlab.lib.enums import TA_LEFT
 from reportlab.platypus import Spacer
@@ -34,6 +35,19 @@ except ModuleNotFoundError:
     from ANYstructure.anystruct import solver_feedback
 
 
+_TEXT_X, _TEXT_FONT, _TEXT_SIZE = 30, 'Helvetica-Oblique', 10
+_TEXT_WIDTH = A4[0] - _TEXT_X - 20
+
+
+def wrapped_to_page(text):
+    '''The text in parts that are not wider than the page; a text that fits is returned unchanged.'''
+    if stringWidth(text, _TEXT_FONT, _TEXT_SIZE) <= _TEXT_WIDTH:
+        return [text]
+    indent = '    '
+    parts = simpleSplit(text, _TEXT_FONT, _TEXT_SIZE, _TEXT_WIDTH - stringWidth(indent, _TEXT_FONT, _TEXT_SIZE))
+    return parts[:1] + [indent + part for part in parts[1:]]
+
+
 def highest_buckling_utilization(buckling):
     '''Largest prescriptive usage factor, None without any.'''
     return max((value for _, value in solver_feedback.prescriptive_usage_factors(buckling)), default=None)
@@ -43,7 +57,7 @@ def semi_analytical_warning_lines(semi_analytical):
     '''Warning lines for a SemiAnalytical result state; none unless the confidence is low.'''
     lines = solver_feedback.confidence_lines(semi_analytical.get('low confidence'),
                                              semi_analytical.get('confidence_reasons', []))
-    return [part for line in lines for part in textwrap.wrap(line, 150, subsequent_indent='  ')]
+    return [part for line in lines for part in wrapped_to_page(line)]
 
 
 def create_report(input_data):
@@ -118,6 +132,20 @@ class LetterMaker(object):
         self.seconds = seconds
         self.data = data
         self.draw_lines()
+
+    def _begin_text(self, y):
+        '''A text object of the line results, whose lines are wrapped to the page width.'''
+        textobject = self.c.beginText()
+        textobject.setTextOrigin(_TEXT_X, y)
+        textobject.setFont(_TEXT_FONT, _TEXT_SIZE)
+        write = textobject.textLine
+
+        def text_line(text=''):
+            for part in wrapped_to_page(text):
+                write(part)
+
+        textobject.textLine = text_line
+        return textobject
 
     def createDocument(self):
         """"""
@@ -204,9 +232,7 @@ class LetterMaker(object):
                     if vpos - 12 * (15 + len(warnings)) < 20:
                         self.c.showPage()
                         vpos = 950 - delta
-                    textobject = self.c.beginText()
-                    textobject.setTextOrigin(30,vpos)
-                    textobject.setFont("Helvetica-Oblique", 10)
+                    textobject = self._begin_text(vpos)
                     textobject.textLine('*********** '+line+' ***********')
                     textobject.textLine('Plate thickness: '+ str(struc_obj.Plate.get_pl_thk()*1000)+ ' [mm]          '
                                                                                                'Stiffener spacing: '+
@@ -394,9 +420,7 @@ class LetterMaker(object):
                     vpos = min(vpos, textobject.getY() + delta - 12)
                 else:
                     cyl_obj = line_structure.cylinder(line_bundle)
-                    textobject = self.c.beginText()
-                    textobject.setTextOrigin(30, vpos)
-                    textobject.setFont("Helvetica-Oblique", 10)
+                    textobject = self._begin_text(vpos)
                     textobject.textLine('*********** ' + line + ' ***********')
                     if cyl_obj.geometry == 9:
                         textobject.textLine(
@@ -468,9 +492,10 @@ class LetterMaker(object):
                     self.c.drawText(textobject)
                     vpos += 10
             else:
-                textobject.setFont("Helvetica-Oblique", 10)
+                textobject = self._begin_text(vpos)
                 textobject.textLine('*********** '+line+' ***********')
                 textobject.textLine('(no structural properties defined)')
+                self.c.drawText(textobject)
             if vpos <= 290:
                 self.c.showPage()
                 vpos = 950
