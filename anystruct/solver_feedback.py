@@ -11,10 +11,10 @@ import tkinter as tk
 import anybuckling.helpers as _helpers
 
 try:
-    from anystruct import line_structure
+    from anystruct import line_structure, project_services
     from anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 except ModuleNotFoundError:
-    from ANYstructure.anystruct import line_structure
+    from ANYstructure.anystruct import line_structure, project_services
     from ANYstructure.anystruct.semianalytical_design import has_lateral_pressure, usage, with_design_yield
 
 # -- beta in the torsional buckling strength of stiffeners, DNV-RP-C201 sec. 7.5.2 ----------------------------------
@@ -272,33 +272,62 @@ def usage_text(value, passes):
     return f'{value:.3f}'
 
 
-def _plain(value):
-    if isinstance(value, dict):
-        return {str(key): _plain(value[key]) for key in sorted(value, key=str)}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    if hasattr(value, 'tolist'):  # numpy
-        return _plain(value.tolist())
+# Set on the structure objects by the check itself; not input.
+_SET_BY_THE_CHECK = frozenset(('lat_press', '_lat_press', 'need_recalc', '_need_recalc'))
+
+
+def _plain(value, seen=()):
+    """Comparable form of anything stored with a line: every attribute of every object, so none has to be listed."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
     if isinstance(value, (int, float)):
         return float(value)
-    return value
+    if hasattr(value, 'tolist'):  # numpy
+        return _plain(value.tolist(), seen)
+    if isinstance(value, tk.Variable):
+        return _plain(value.get(), seen)
+    if id(value) in seen:
+        return 'seen'
+    seen = seen + (id(value),)
+    if isinstance(value, (list, tuple)):
+        return [_plain(item, seen) for item in value]
+    if not isinstance(value, dict):
+        if not hasattr(value, '__dict__'):
+            return type(value).__name__
+        value = dict(vars(value), __class__=type(value).__name__)
+    return [(name, _plain(value[key], seen)) for name, key in sorted((str(key), key) for key in value)
+            if name not in _SET_BY_THE_CHECK]
 
 
 def line_state(app, line):
-    """What a result of an optimiser depends on and Return replaces: the structure, cylinder, fatigue data and loads
-    of the line. None without the line."""
+    """
+    Everything the check of a line depends on, as the main window reads it: what is stored with the line (structure,
+    fatigue data, loads, load combinations, cylinder), its load factors, the tanks beside it, its position, the
+    accelerations, and the pressures calculated from these. None without the line.
+    """
     bundle = app._line_to_struc.get(line)
     if bundle is None:
         return None
-    structure, cylinder, fatigue = (line_structure.structure(bundle), line_structure.cylinder(bundle),
-                                    line_structure.fatigue(bundle))
-    try:
-        pressure = app.get_highest_pressure(line)
-    except KeyError:
-        pressure = None
-    return repr(_plain([None if structure is None else structure.get_main_properties(),
-                        None if cylinder is None else cylinder.get_all_properties(),
-                        None if fatigue is None else fatigue.get_fatigue_properties(), pressure]))
+
+    def read(function, *args):
+        try:
+            return function(*args)
+        except (KeyError, AttributeError) as err:  # nothing there to read, as for the check itself
+            return type(err).__name__
+
+    def pressure_input():
+        given = app._build_line_pressure_input(line)
+        return [given.coordinate, given.defined_tanks, given.accelerations,
+                project_services.LinePressureService.calculate_combinations(given, get_load_info=True)]
+
+    fatigue = line_structure.fatigue(bundle)
+    return repr(_plain([
+        bundle,
+        {key: value for key, value in app._new_load_comb_dict.items() if key[1] == line},
+        read(app.get_highest_pressure, line),
+        read(pressure_input),
+        None if fatigue is None else read(lambda: app.get_fatigue_pressures(line, fatigue.get_accelerations())),
+    ]))
 
 
 def may_install(app, made_for, active_line=None):
