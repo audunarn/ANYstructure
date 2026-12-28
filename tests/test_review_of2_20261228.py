@@ -226,6 +226,14 @@ def test_the_studies_give_weight_and_cost_for_every_kind_of_cylinder(application
     assert len(rows) == 2 and all(row['status'] == 'OK' and row['weight'] > 0 for row in rows), (rows, app.messages)
     window.run_cost_study({'steel': 1.0, 'weld': 1.0})
     assert len(reports) == 1 and window._opt_results[0] is not None, app.messages
+    # An independent count of the cost: the weight by hand, the weld metric of that cylinder.
+    chosen = window._opt_results[0]
+    from tests.test_review_of3_20261228 import _hand_weight  # that module imports this one
+    weight = _hand_weight(chosen)
+    weld = op.calc_weld_objective_cylinder(op.cylinder_x(chosen))
+    summary = dict(row[:2] for row in reports[0]['summary'])
+    assert float(summary['Weight [kg]']) == pytest.approx(weight, abs=2e-3)
+    assert float(summary['Total cost']) == pytest.approx(weight + weld, abs=2e-3)
 
 
 # -- 4. closing an optimiser window stops its search before the next solve --------------------------------------------

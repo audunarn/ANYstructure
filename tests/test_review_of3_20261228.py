@@ -216,3 +216,6 @@ def test_the_search_weighs_the_heavy_frames_with_their_pitch(application, algori
     monkeypatch.setattr(op, 'calc_weight_cylinder', weigh)
     window.run_optimizaion()
     assert pitches and set(pitches) == {2.5}
+
+
+# -- 6. the study test notices a wrong cost: see test_review_of2_20261228 ----------------------------------------------
