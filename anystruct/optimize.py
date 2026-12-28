@@ -2470,6 +2470,12 @@ def create_new_cylinder_obj(init_obj, x_new):
         new_obj.panel_spacing = new_obj.ShellObj.cone_equivalent_length()
     else:
         new_obj.ShellObj.radius = x_new[0][1]
+        # Ring spacing, shell length and total length are bounds the user enters. Zero or none: not entered; a value
+        # that differs from the present one by rounding only (mm and back) keeps the present one.
+        for name, index in (('dist_between_rings', 2), ('length_of_shell', 3), ('tot_cyl_length', 4)):
+            value, present = _candidate_float(x_new[0], index), getattr(new_obj.ShellObj, name)
+            if value > 0 and not (present is not None and math.isclose(value, present, rel_tol=1e-12)):
+                setattr(new_obj.ShellObj, name, value)
 
     if long_obj is None:
         if not is_conical:

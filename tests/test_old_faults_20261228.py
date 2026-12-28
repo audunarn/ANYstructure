@@ -233,3 +233,29 @@ def test_the_cylinder_window_returns_nothing_while_it_searches(application, monk
     pressed = _press_during(window, '_run_optimizer_with_weld_bias', monkeypatch)
     window.run_optimizaion()
     _check_nothing_returned(tk, app, window, pressed, before)
+
+
+# -- 4 and 5. the cylinder window --------------------------------------------------------------------------------------
+def _stresses(cylinder):
+    return [cylinder.sasd, cylinder.smsd, cylinder.tTsd, cylinder.tQsd, cylinder.shsd]
+
+
+def _cylinder_run(tk, app, domain, entered):
+    r4._cylinder_line(app, domain)
+    window = r4._cylinder_window(tk, app, True)
+    r4._single_candidate(window, 40)
+    for (group, column), value in entered.items():
+        for end in (0, 2):
+            window._new_geo_data[group][end][column].set(value)
+    window.run_optimizaion()
+    return window
+
+
+@pytest.mark.gui
+def test_the_cylinder_search_uses_the_entered_lengths(application):
+    tk, app = application
+    window = _cylinder_run(tk, app, DOMAIN, {(0, 2): 2500, (0, 3): 6000, (0, 4): 7000})
+    chosen = window._opt_results[0]
+    assert chosen is not None
+    shell = chosen.ShellObj
+    assert (shell.dist_between_rings, shell.length_of_shell, shell.tot_cyl_length) == pytest.approx((2.5, 6, 7))
