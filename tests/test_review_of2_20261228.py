@@ -3,7 +3,9 @@ import copy
 
 import pytest
 
+from anystruct import optimize as op
 from tests import test_review_of1_20261228 as of1
+from tests import test_review_r3_20261228 as r3
 from tests import test_review_r4_20261228 as r4
 
 application = r4.application
@@ -182,3 +184,45 @@ def test_an_edited_pressure_of_a_force_input_cone_is_not_added_twice(application
     window.run_optimizaion()
     chosen = window._opt_results[0]
     assert chosen.get_utilization_factors()['Unstiffened conical shell detailed']['additional shsd'] == 0
+
+
+# -- 3. the studies report every kind of cylinder the window offers --------------------------------------------------
+KINDS = ['Unstiffened shell (Force input)', 'Unstiffened panel (Stress input)',
+         'Longitudinal Stiffened shell  (Force input)', 'Longitudinal Stiffened panel (Stress input)',
+         'Ring Stiffened shell (Force input)', 'Ring Stiffened panel (Stress input)',
+         'Orthogonally Stiffened shell (Force input)', 'Orthogonally Stiffened panel (Stress input)',
+         'Unstiffened conical shell (Force input)']
+
+
+def _one_candidate(window, thickness):
+    """Upper bounds equal to the lower ones: one candidate. get_x_opt, used elsewhere, fails for ring stiffeners."""
+    for index, group in enumerate(window._new_geo_data):
+        for column in range(len(group[0])):
+            value = thickness if (index, column) == (0, 0) else group[0][column].get()
+            for end, content in ((0, value), (1, 0.0), (2, value)):
+                group[end][column].set(content)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('domain', KINDS)
+def test_the_studies_give_weight_and_cost_for_every_kind_of_cylinder(application, domain, monkeypatch):
+    tk, app = application
+    for part in ('stf', 'frame'):  # ring sections that pass; the search keeps them, whatever the bounds say
+        getattr(app, f'_new_shell_ring_{part}_hw').set(500)
+        getattr(app, f'_new_shell_ring_{part}_tw').set(30)
+    r4._cylinder_line(app, domain)
+    window = r4._cylinder_window(tk, app, True)
+    _one_candidate(window, 40)
+    for entry in (window._new_sasd, window._new_smsd, window._new_tTsd, window._new_tQsd, window._new_shsd,
+                  window._new_design_pressure):
+        entry.set(entry.get() * 0.5)  # light enough for every kind to have an optimum
+    reports, rows = [], []
+    window._show_cost_study_report = reports.append
+    window._show_weight_weld_study_results = rows.extend
+    window._new_weld_study_delta.set(1.0)
+    monkeypatch.setattr(tk.messagebox, 'askyesno', lambda *args, **kwargs: True)
+
+    window.run_weight_weld_study()
+    assert len(rows) == 2 and all(row['status'] == 'OK' and row['weight'] > 0 for row in rows), (rows, app.messages)
+    window.run_cost_study({'steel': 1.0, 'weld': 1.0})
+    assert len(reports) == 1 and window._opt_results[0] is not None, app.messages

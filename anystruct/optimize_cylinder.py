@@ -888,7 +888,7 @@ class CreateOptimizeCylinderWindow():
                                                    start_x_cyl=350, start_y_cyl=300, text_x=230,
                                                    text_y=110)
 
-        result_x = self._opt_results[0].get_x_opt()
+        result_x = op.cylinder_x(self._opt_results[0])
         result_weight = op.calc_weight_cylinder(result_x)
         result_weld = op.calc_weld_objective_cylinder(
             result_x,
@@ -1120,7 +1120,7 @@ class CreateOptimizeCylinderWindow():
         if opt_results is None or len(opt_results) == 0 or opt_results[0] is None:
             return row
 
-        result_x = opt_results[0].get_x_opt()
+        result_x = op.cylinder_x(opt_results[0])
 
         try:
             row['weight'] = op.calc_weight_cylinder(result_x)

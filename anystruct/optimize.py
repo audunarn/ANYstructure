@@ -3160,6 +3160,28 @@ def calc_weight_pso_section(x, *args):
     return tot_weight
 
 
+def cylinder_x(obj):
+    '''
+    The dimensions of a cylinder object as a candidate tuple [shell, longitudinal, ring stiffener, ring frame].
+    ANYbuckling's get_x_opt() does this, but fails for ring stiffeners and frames (it reads 's', they have 'spacing').
+    '''
+    shell = obj.ShellObj
+    if obj.geometry == 9:
+        first = [shell.thk, shell.cone_equivalent_radius()] + [shell.cone_equivalent_length()] * 3 + \
+                [shell.cone_r1, shell.cone_r2, shell.cone_length]
+    else:
+        first = [shell.thk, shell.radius, shell.dist_between_rings, shell.length_of_shell, shell.tot_cyl_length,
+                 np.nan, np.nan, np.nan]
+
+    def stiffener(part):
+        if part is None:
+            return [0] * 8
+        return [part.spacing / 1000, np.nan, part.hw / 1000, part.tw / 1000, part.b / 1000, part.tf / 1000, np.nan,
+                part.stiffener_type]
+
+    return [first, stiffener(obj.LongStfObj), stiffener(obj.RingStfObj), stiffener(obj.RingFrameObj)]
+
+
 def calc_weight_cylinder(x):
     '''
     Calculation of total weigth.
@@ -3183,13 +3205,13 @@ def calc_weight_cylinder(x):
         shell_length = x[0][4]
         representative_radius = x[0][1]
 
-    if sum(x[1][0:8]) != 0:
+    if sum(x[1][0:6]) != 0:  # the rest: nan and the stiffener type
         num_long_stf = 2 * math.pi * representative_radius / x[1][0]
         long_stf_area = x[1][2] * x[1][3] + x[1][4] * x[1][5]
         long_stf_volume = long_stf_area * shell_length * num_long_stf
     else:
         long_stf_volume = 0
-    if sum(x[2][0:8]) != 0:
+    if sum(x[2][0:6]) != 0:
         num_ring_stf = shell_length / x[0][2]
         ring_stf_volume = math.pi * (math.pow(representative_radius, 2) -
                                      math.pow(representative_radius - x[2][2], 2)) * x[2][3] + \
@@ -3197,7 +3219,7 @@ def calc_weight_cylinder(x):
         ring_stf_tot_vol = ring_stf_volume * num_ring_stf
     else:
         ring_stf_tot_vol = 0
-    if sum(x[3][0:8]) != 0:
+    if sum(x[3][0:6]) != 0:
         num_ring_girder = shell_length / x[0][3]
         ring_frame_volume = math.pi * (math.pow(representative_radius, 2) -
                                        math.pow(representative_radius - x[3][2], 2)) * x[3][3] + \
