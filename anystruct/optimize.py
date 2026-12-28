@@ -278,7 +278,7 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
                                         slamming_press=slamming_press, load_pre=load_pre,
                                         opt_girder_prop=opt_girder_prop, processes=processes, ml_algo=ml_algo,
                                         trials=trials, weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
-                                        weld_metric=weld_metric, cost_factors=cost_factors)
+                                        weld_metric=weld_metric, cost_factors=cost_factors, fdwn=fdwn, fup=fup)
     elif algorithm == 'anydetail' and not is_geometric:
         return any_optimize_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pressure, init_filter_weight,
                                  side=side, const_chk=const_chk, fat_dict=fat_dict, fat_press=fat_press_ext_int,
@@ -439,7 +439,7 @@ def any_smart_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pres
                                        init_filter_weight=init_filter, side=side, chk=const_chk, fat_dict=fat_dict,
                                        fat_press=fat_press, slamming_press=slamming_press, processes=processes,
                                        puls_sheet=puls_sheet, puls_acceptance=puls_acceptance, ml_algo=ml_algo,
-                                       weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
+                                       fdwn=fdwn, fup=fup, weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
                                        weld_metric=weld_metric, cost_factors=cost_factors)
 
     main_iter = _marked_unchecked(main_result[0], notes)
@@ -1352,7 +1352,7 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                              slamming_press=None, predefiened_stiffener_iter=None, processes=None, ml_algo=None,
                              algorithm='anysmart', trials=10000,
                              weld_bias=0.0, builtup_stiffener=False, weld_metric='weld_consumables',
-                             cost_factors=None):
+                             cost_factors=None, fdwn=1, fup=0.5):
     ''' Searching multiple sections using the smart loop. '''
 
     all_obj = []
@@ -1384,6 +1384,8 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                 builtup_stiffener=builtup_stiffener,
                 weld_metric=weld_metric,
                 cost_factors=cost_factors,
+                fdwn=fdwn,
+                fup=fup,
             )
         else:
             opt_obj = any_smart_loop(min_var=min_var, max_var=max_var, deltas=deltas, initial_structure_obj=struc_obj,
@@ -1395,7 +1397,7 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                                      predefiened_stiffener_iter=this_predefiened_objects, processes=processes,
                                      ml_algo=ml_algo, weld_bias=weld_bias,
                                      builtup_stiffener=builtup_stiffener, weld_metric=weld_metric,
-                                     cost_factors=cost_factors)
+                                     cost_factors=cost_factors, fdwn=fdwn, fup=fup)
 
         if opt_obj and opt_obj[0] is not None:
             # Kept for the confidence check of the chosen panel; the field pressures are not otherwise returned.
@@ -1413,7 +1415,7 @@ def geometric_summary_search(min_var=None, max_var=None, deltas=None, initial_st
                              algorithm='anysmart', predefiened_stiffener_iter=None, reiterate=True,
                              processes=None, slamming_press=None, load_pre=False, opt_girder_prop=None,
                              ml_algo=None, trials=10000, weld_bias=0.0, builtup_stiffener=False,
-                             weld_metric='weld_consumables', cost_factors=None):
+                             weld_metric='weld_consumables', cost_factors=None, fdwn=1, fup=0.5):
     '''Geometric optimization of all relevant sections. '''
     try:
         weld_bias = min(max(float(weld_bias), 0.0), 1.0)
@@ -1560,7 +1562,7 @@ def geometric_summary_search(min_var=None, max_var=None, deltas=None, initial_st
                                                            weld_bias=weld_bias,
                                                            builtup_stiffener=builtup_stiffener,
                                                            weld_metric=weld_metric,
-                                                           cost_factors=cost_factors)
+                                                           cost_factors=cost_factors, fdwn=fdwn, fup=fup)
 
             # Finding weight of this solution.
 
