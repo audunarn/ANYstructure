@@ -533,6 +533,10 @@ def cancel_callbacks_on_close(frame):
     frame.bind('<Destroy>', cancel, add='+')
 
 
+# The buckling checks of an optimiser window by their place in const_chk, with the names of the main window.
+BUCKLING_CHECKS = {3: 'DNV-RP-C201 - prescriptive', 7: 'SemiAnalytical S3/U3', 9: 'ML-Numeric (PULS based)'}
+
+
 def main_window_choice(app):
     """(material factor, method) as chosen in the main window."""
     return float(app._new_material_factor.get()), app._new_buckling_method.get()
@@ -571,18 +575,23 @@ def main_window_usage(app, line, accepted):
 
 def accepts_present_choice(app, accepted, searched_with, parent):
     """
-    accepted is {line: panel} and searched_with {line: (material factor, method)} of the search. If the main window now
-    has another choice, the user is told, with the usage factor by it, and chooses whether to install.
+    accepted is {line: panel} and searched_with {line: (the main window's choice at the start, the checks of the
+    search)}. If the main window has been given another choice since, the user is told what the search checked and the
+    usage factor by the present choice, and chooses whether to install.
     """
     from tkinter import messagebox
     present = main_window_choice(app)
     rows = []
     for line, panel in accepted.items():
-        factor, method = searched_with[line]
-        if same_state(_plain([factor, method]), _plain(list(present))):
+        choice, checks = searched_with[line]
+        factor = panel.Plate.mat_factor
+        methods = [method for index, method in BUCKLING_CHECKS.items() if checks[index]]
+        if same_state(_plain(choice), _plain(present)) or (
+                same_state(factor, present[0]) and present[1] in methods):  # what the search checked
             continue
         usage_factor = usage_text(main_window_usage(app, line, panel), False)
-        rows.append(f'{line} was searched with material factor {factor:g} and method "{method}": usage factor '
+        searched = 'method ' + ' and '.join(f'"{method}"' for method in methods) if methods else 'no buckling check'
+        rows.append(f'{line} was searched with material factor {factor:g} and {searched}: usage factor '
                     f'{usage_factor} by the present choice.')
     if not rows:
         return True

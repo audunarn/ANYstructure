@@ -403,3 +403,26 @@ def test_the_question_says_what_stress_input_does_with_signed_forces(application
         assert ('one bending moment and a torsion without sign' in question) is (mode == STRESS)
         factors[mode] = stored.get_utilization_factors()['Unstiffened conical shell']
     assert factors[FORCE] == pytest.approx(factors[STRESS], rel=1e-6)
+
+
+# -- 6. the question of another choice names the checks of the search -------------------------------------------------
+@pytest.mark.gui
+@pytest.mark.parametrize('multiple', [False, True], ids=['single', 'multiple'])
+def test_the_question_names_what_the_search_checked(application, multiple, monkeypatch):
+    """The main window says prescriptive with 1.1; the optimiser window checks SemiAnalytical."""
+    tk, app = application
+    if multiple:
+        window = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+    else:
+        window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+        r4._set_bounds(window, 28)
+    r4._check_method(window, r4.SEMI, multiple)
+    window._new_processes.set(1)
+    window.run_optimizaion()
+    app._new_material_factor.set(2.0)
+    (question,) = of3._asked(tk, window, monkeypatch, False)
+    searched = question[question.index('line3 was searched'):]
+    assert f'"{r4.SEMI}"' in searched and r4.PRESCRIPTIVE not in searched and 'factor 1.1 ' in searched
+    app._new_buckling_method.set(r4.SEMI)
+    app._new_material_factor.set(1.1)  # what the search checked
+    assert not of3._asked(tk, window, monkeypatch, False)

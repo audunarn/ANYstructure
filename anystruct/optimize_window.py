@@ -2283,7 +2283,7 @@ class CreateOptimizeWindow():
         record = self._opt_results[0].run_record
         line = self._made_for[0]
         if not solver_feedback.accepts_present_choice(self.app, {line: self._opt_results[0]},
-                                                      {line: record['choice']}, self._frame):
+                                                      {line: (record['choice'], record['checks'])}, self._frame):
             return
 
         try:
