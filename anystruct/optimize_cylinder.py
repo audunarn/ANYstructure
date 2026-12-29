@@ -1483,6 +1483,7 @@ class CreateOptimizeCylinderWindow():
             all_deltas.append(these_deltas)
         return all_deltas
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         '''
         Estimate the running time of the algorithm.

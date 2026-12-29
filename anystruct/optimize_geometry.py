@@ -1295,6 +1295,7 @@ class CreateOptGeoWindow():
                          float(self._new_delta_web_h.get()) / 1000, float(self._new_delta_web_thk.get()) / 1000,
                          float(self._new_delta_fl_w.get()) / 1000, float(self._new_delta_fl_thk.get()) / 1000])
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         '''
         Estimate the running time of the algorithm.

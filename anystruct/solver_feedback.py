@@ -604,6 +604,43 @@ def accepts_present_choice(app, accepted, searched_with, parent):
         parent=parent)
 
 
+_searching_windows = []  # the optimiser windows whose search is running
+_estimate_wanted = set()  # windows whose running-time estimate waits until no search runs
+
+
+def estimate_after_search(update):
+    """
+    For update_running_time of the optimiser windows. It clears buckling ticks and can show a message box, so while a
+    search of any of these windows runs it only remembers that it is wanted (see one_search).
+    """
+    @functools.wraps(update)
+    def run(window, *args):
+        if _searching_windows:
+            window._running_time_after_id = None
+            _estimate_wanted.add(window)
+            return None
+        return update(window, *args)
+    return run
+
+
+def _hold_estimate(window):
+    """Cancel the estimate that window has queued, and remember that it is wanted."""
+    pending = getattr(window, '_running_time_after_id', None)
+    if pending is not None:
+        with contextlib.suppress(tk.TclError):
+            window._frame.after_cancel(pending)
+        window._running_time_after_id = None
+        _estimate_wanted.add(window)
+
+
+def _schedule_held_estimates():
+    wanted = list(_estimate_wanted)
+    _estimate_wanted.clear()
+    for window in wanted:
+        if not _is_closed(window):
+            window.schedule_running_time_update()
+
+
 def one_search(method):
     """
     For the searches of the optimiser windows. While one runs, no window takes input (input_held), the buttons are
@@ -625,6 +662,8 @@ def one_search(method):
         failed = False
         with input_held(window):
             try:
+                _searching_windows.append(window)
+                _hold_estimate(window)
                 for button in buttons:
                     button.config(state='disabled')
                 return method(window, *args, **kwargs)
@@ -653,6 +692,10 @@ def one_search(method):
                     pass  # the window was closed
                 finally:
                     window._searching = False
+                    if window in _searching_windows:
+                        _searching_windows.remove(window)
+                    if not _searching_windows:
+                        _schedule_held_estimates()
     return run
 
 

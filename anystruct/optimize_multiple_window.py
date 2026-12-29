@@ -1570,6 +1570,7 @@ class CreateOptimizeMultipleWindow():
         usage[~(usage > -np.inf)] = np.inf  # not a number or -infinity: fails, as solver_feedback.usage
         return sort_again
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         """
         Estimate the running time of the algorithm and keep buckling checks mutually exclusive.

@@ -2064,6 +2064,7 @@ class CreateOptimizeWindow():
                            float(self._new_delta_girder_fl_thk.get()) / 1000])
         return np.array(deltas)
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         """
         Estimate the running time of the algorithm.
