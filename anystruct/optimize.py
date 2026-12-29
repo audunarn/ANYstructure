@@ -2991,20 +2991,22 @@ def calc_weld_length_cylinder(x, include_web_to_flange=False):
                 weld_length += num_long_stf * cylinder_length * 2.0
 
     if _component_has_stiffener_geometry(ring_stf) and ring_stf_spacing > 0.0:
+        ring_web_h = _safe_float(ring_stf[2])
         ring_fl_w = _safe_float(ring_stf[4]); ring_fl_thk = _safe_float(ring_stf[5])
         num_ring_stf = cylinder_length / ring_stf_spacing
         weld_lines_to_shell = _get_plate_to_stiffener_weld_lines(_get_stiffener_type_from_x(ring_stf))
         weld_length += num_ring_stf * circumference * weld_lines_to_shell
         if include_web_to_flange and ring_fl_w > 0.0 and ring_fl_thk > 0.0:
-            weld_length += num_ring_stf * circumference * 2.0
+            weld_length += num_ring_stf * 2.0 * math.pi * max(radius - ring_web_h, 0.0) * 2.0
 
     if _component_has_stiffener_geometry(ring_frame) and ring_frame_spacing > 0.0:
+        frame_web_h = _safe_float(ring_frame[2])
         frame_fl_w = _safe_float(ring_frame[4]); frame_fl_thk = _safe_float(ring_frame[5])
         num_ring_frames = cylinder_length / ring_frame_spacing
         weld_lines_to_shell = _get_plate_to_stiffener_weld_lines(_get_stiffener_type_from_x(ring_frame))
         weld_length += num_ring_frames * circumference * weld_lines_to_shell
         if include_web_to_flange and frame_fl_w > 0.0 and frame_fl_thk > 0.0:
-            weld_length += num_ring_frames * circumference * 2.0
+            weld_length += num_ring_frames * 2.0 * math.pi * max(radius - frame_web_h, 0.0) * 2.0
 
     return weld_length
 

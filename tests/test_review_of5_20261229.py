@@ -185,3 +185,16 @@ def test_after_a_search_that_did_not_finish(application, ending, monkeypatch):
         with pytest.raises(RuntimeError):
             window.run_optimizaion()
         _estimated_once(app, window)
+
+
+# -- 2. the web-to-flange weld of ring stiffeners and frames is at the flange radius ------------------------------------
+def test_the_web_to_flange_weld_of_rings_is_at_the_flange_radius():
+    # Shell r 3 m, 12 m long; 6 ring stiffeners (pitch 2 m), no frames: T, web 0.5 m. No longitudinals.
+    # Web to shell: 6 * 2 pi 3.0 * 2 lines = 226.195 m; web to flange: 6 * 2 pi 2.5 * 2 = 188.496 m.
+    import math
+    from anystruct import optimize as op
+
+    x = [[0.02, 3.0, 2.0, 0.0, 12.0, 0, 0, 0], [0.0] * 8,
+         [0.0, 0, 0.5, 0.01, 0.1, 0.01, 0, 0], [0.0] * 8]
+    assert op.calc_weld_length_cylinder(x) == pytest.approx(6 * 2 * math.pi * 3.0 * 2, rel=1e-12)
+    assert op.calc_weld_length_cylinder(x, include_web_to_flange=True) == pytest.approx(414.690, abs=1e-3)

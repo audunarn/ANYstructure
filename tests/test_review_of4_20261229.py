@@ -363,13 +363,17 @@ def test_another_optimiser_window_can_be_closed_during_a_run(application, closed
 # 2. Heavy frames 500x10 + 100x10, pitch 2.5 m: 4. All 6 rings: 6 c = 94.248 m.
 # Weld to the shell: two lines for T and flat bars, one for L and bulbs; web to flange: two lines, none for flat bars.
 #   longitudinals 22.44 * 10 * 2 = 448.799 m to the shell, as much to the flanges
-#   rings to the shell: 188.496 m (T, FB) or 94.248 m (L, bulb); to the flanges: 188.496 m or 0 (FB)
+#   rings to the shell, at r = 2.5 m: 188.496 m (T, FB) or 94.248 m (L, bulb)
+#   rings to the flanges, at r - web height, two lines (FB none):
+#     ring stiffeners 2 * 2 * 2 pi 2.3 = 57.805 m, frames 4 * 2 * 2 pi 2.0 = 100.531 m
+#   built-up T: 448.799 * 2 + 188.496 + 57.805 + 100.531 = 1244.43 m
+#   built-up L, L-bulb: 448.799 * 2 + 94.248 + 57.805 + 100.531 = 1150.18 m
 # Steel: shell c 0.04 10 = 6.28319 m3, longitudinals 22.44 * 10 * 0.003 = 0.67320 m3,
 #   ring stiffeners 2 (pi (2.5^2 - 2.3^2) 0.01 + 2 pi 2.3 0.001) = 2 (0.030159 + 0.014451) m3,
 #   frames 4 (pi (2.5^2 - 2.0^2) 0.01 + 2 pi 2.0 0.001) = 4 (0.070686 + 0.012566) m3; flat bars without the second term
 # type: (weld length, weld length of built-up sections [m], weight [kg])
-RINGS = {'T': (637.2945, 1274.5890, 57922.12), 'L': (543.0467, 1180.3412, 57922.12),
-         'L-bulb': (543.0467, 1180.3412, 57922.12), 'FB': (637.2945, 1086.0935, 57300.65)}
+RINGS = {'T': (637.2945, 1244.4296, 57922.12), 'L': (543.0467, 1150.1818, 57922.12),
+         'L-bulb': (543.0467, 1150.1818, 57922.12), 'FB': (637.2945, 1086.0935, 57300.65)}
 
 
 @pytest.mark.gui
