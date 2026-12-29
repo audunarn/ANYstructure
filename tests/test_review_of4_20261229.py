@@ -334,3 +334,49 @@ def test_another_optimiser_window_can_be_closed_during_a_run(application, closed
     assert len(solves) == 3 and not app.messages and not child.winfo_exists()
     assert grabs == [window.run_button]  # the run kept the input
     assert app._parent.grab_current() == window._frame and window.run_button.bindtags()[1] == 'Button'
+
+
+# -- 4. the search counts ring stiffeners and frames with their own profile type --------------------------------------
+# One candidate: shell r 2.5 m, thk 40 mm, 10 m long; circumference c = 2 pi 2.5 = 15.708 m.
+# Longitudinals T 200x10 + 100x10, spacing 0.7 m: c / 0.7 = 22.44 of 10 m. Ring stiffeners 200x10 + 100x10, pitch 5 m:
+# 2. Heavy frames 500x10 + 100x10, pitch 2.5 m: 4. All 6 rings: 6 c = 94.248 m.
+# Weld to the shell: two lines for T and flat bars, one for L and bulbs; web to flange: two lines, none for flat bars.
+#   longitudinals 22.44 * 10 * 2 = 448.799 m to the shell, as much to the flanges
+#   rings to the shell: 188.496 m (T, FB) or 94.248 m (L, bulb); to the flanges: 188.496 m or 0 (FB)
+# Steel: shell c 0.04 10 = 6.28319 m3, longitudinals 22.44 * 10 * 0.003 = 0.67320 m3,
+#   ring stiffeners 2 (pi (2.5^2 - 2.3^2) 0.01 + 2 pi 2.3 0.001) = 2 (0.030159 + 0.014451) m3,
+#   frames 4 (pi (2.5^2 - 2.0^2) 0.01 + 2 pi 2.0 0.001) = 4 (0.070686 + 0.012566) m3; flat bars without the second term
+# type: (weld length, weld length of built-up sections [m], weight [kg])
+RINGS = {'T': (637.2945, 1274.5890, 57922.12), 'L': (543.0467, 1180.3412, 57922.12),
+         'L-bulb': (543.0467, 1180.3412, 57922.12), 'FB': (637.2945, 1086.0935, 57300.65)}
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('algorithm', ['anysmart', 'scipy_de cylinder'])
+@pytest.mark.parametrize('ring_type', RINGS)
+def test_the_cylinder_search_counts_rings_with_their_profile_type(application, ring_type, algorithm, monkeypatch):
+    tk, app = application
+    for part in ('stf', 'frame'):
+        getattr(app, f'_new_shell_ring_{part}_type').set(ring_type)
+    cylinder = of3._kind(tk, app, of3.ORTHOGONAL)
+    flange_w, flange_thk = (0, 0) if ring_type == 'FB' else (0.1, 0.01)
+    if ring_type == 'FB':
+        for part in (cylinder.RingStfObj, cylinder.RingFrameObj):  # thick enough to pass; the search keeps them
+            part.tw, part.b, part.tf = 60, 0, 0
+    bounds = [[0.04, 2.5, 5, 5, 10, 0, 0, 0], [0.7, 0, 0.2, 0.01, 0.1, 0.01, 0, 0],
+              [0, 0, 0.2, 0.01, flange_w, flange_thk, 0, 0], [0, 0, 0.5, 0.01, flange_w, flange_thk, 0, 0]]
+    counted, original = {}, op.calc_cylinder_objective_value
+
+    def value(x, **kwargs):
+        result = original(x, **kwargs)
+        counted.setdefault(key, set()).add(round(result, 6))
+        return result
+
+    monkeypatch.setattr(op, 'calc_cylinder_objective_value', value)
+    for key, costs, builtup in (('weld', (0, 1), False), ('built-up', (0, 1), True), ('steel', (1, 0), False)):
+        op.run_optmizataion(copy.deepcopy(cylinder), bounds, bounds, 0, [[0.0] * 8] * 4, algorithm=algorithm,
+                            trials=20, processes=1, cylinder=True, cost_factors=costs, weld_metric='weld_length',
+                            builtup_stiffener=builtup)
+    for key, wanted in zip(('weld', 'built-up', 'steel'), RINGS[ring_type]):
+        (got,) = counted[key]
+        assert got == pytest.approx(wanted, rel=1e-6), key

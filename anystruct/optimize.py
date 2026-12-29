@@ -573,26 +573,8 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     weld_metric = normalize_weld_metric(weld_metric)
     cost_factors = normalize_cost_factors(cost_factors)
 
-    combs = list()
-
-    for idx, str_type in enumerate(range(len(min_var))):
-        if sum(min_var[idx]) == 0:
-            structure_to_check = [(0, 0, 0, 0, 0, 0, 0, 0), ]
-        else:
-            if any([predefiened_stiffener_iter is None, idx == 0]):
-                if initial_structure_obj.LongStfObj is not None:
-                    initial_structure_obj.LongStfObj.stiffener_type = 'T'
-                structure_to_check = any_get_all_combs(min_var[idx], max_var[idx], deltas[idx])
-            else:
-                structure_to_check = any_get_all_combs(
-                    min_var[idx],
-                    max_var[idx],
-                    deltas[idx],
-                    predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
-                )
-        if idx == 3:
-            structure_to_check = _with_frame_pitch(structure_to_check, initial_structure_obj)
-        combs.append(structure_to_check)
+    combs = _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structure_obj,
+                                               predefiened_stiffener_iter=predefiened_stiffener_iter)
 
     final_comb = list()
     for shell in combs[0]:
@@ -1079,8 +1061,7 @@ def _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structu
     """
     Build per-component cylinder candidate lists.
 
-    This mirrors the component generation in any_smart_loop_cylinder without
-    creating the full Cartesian product.  The SciPy discrete sampler selects
+    Used by both cylinder searches.  The SciPy discrete sampler selects
     integer indices into these component lists.
     """
     component_candidates = []
@@ -1101,8 +1082,8 @@ def _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structu
                     predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
                 )
 
-        if idx == 3:
-            structure_to_check = _with_frame_pitch(structure_to_check, initial_structure_obj)
+        if idx >= 2:
+            structure_to_check = _with_ring_profile(structure_to_check, initial_structure_obj, heavy=idx == 3)
         component_candidates.append(list(structure_to_check))
 
     return component_candidates
@@ -3197,10 +3178,16 @@ def _heavy_frame_pitch(x):
     return pitch if pitch > 0 else x[0][3]
 
 
-def _with_frame_pitch(candidates, cylinder):
-    '''The ring frame candidates with the pitch of the cylinder's heavy frames (the bounds hold none).'''
+def _with_ring_profile(candidates, cylinder, heavy):
+    '''
+    The candidates of the ring stiffeners, or of the heavy ring frames, with what the bounds do not hold: the profile
+    type of the cylinder's rings, which the search does not change, and the pitch of the heavy frames.
+    '''
+    part = cylinder.RingFrameObj if heavy else cylinder.RingStfObj
+    if part is None:
+        return candidates
     pitch = getattr(cylinder, 'length_between_girders', None) or 0
-    return [(pitch,) + tuple(item[1:]) if any(item[2:6]) else item for item in candidates]
+    return [(pitch if heavy else item[0],) + tuple(item[1:7]) + (part.stiffener_type,) for item in candidates]
 
 
 def calc_weight_cylinder(x):
