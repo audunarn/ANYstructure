@@ -361,19 +361,18 @@ def test_the_converter_agrees_with_anybuckling_bit_by_bit():
     draw = np.random.default_rng(20261228)
     for case in range(1000):
         conical = bool(case % 2)
-        scale = 0.001 if case % 8 in (1, 2) else 1.0  # some in metres
-        r1, r2 = sorted(draw.uniform(500, 20000, 2) * scale)
+        r1, r2 = sorted(np.exp(draw.uniform(np.log(20), np.log(20000), 2)))
         arguments = dict(
-            geometry=int(draw.integers(1, 9)), shell_t=draw.uniform(5, 60) * scale,
-            shell_radius=r1 if case % 6 != 5 or not conical else 0, shell_spacing=draw.uniform(300, 5000) * scale,
-            hw=draw.uniform(100, 500) * scale, tw=draw.uniform(8, 20) * scale, b=draw.uniform(0, 200) * scale,
-            tf=draw.uniform(0, 30) * scale, CylinderAndCurvedPlate=calc_structure.CylinderAndCurvedPlate,
+            geometry=int(draw.integers(1, 9)), shell_t=draw.uniform(5, 60),
+            shell_radius=r1 if case % 6 != 5 or not conical else 0, shell_spacing=draw.uniform(300, 5000),
+            hw=draw.uniform(100, 500), tw=draw.uniform(8, 20), b=draw.uniform(0, 200),
+            tf=draw.uniform(0, 30), CylinderAndCurvedPlate=calc_structure.CylinderAndCurvedPlate,
             conical=conical, psd=draw.uniform(-1, 1), cone_r1=r1 if conical else 0, cone_r2=r2 if conical else 0,
-            cone_alpha=draw.uniform(0, 45) if conical else 0, shell_lenght_l=draw.uniform(1000, 9000) * scale)
+            cone_alpha=draw.uniform(0, 45) if conical else 0, shell_lenght_l=draw.uniform(1000, 9000))
         values = list(draw.uniform(-200, 200, 6))
         for given in (dict(forces=values[:6 if conical else 4]), dict(stresses=values[:5])):
             assert helper.helper_cylinder_stress_to_force_to_stress(**given, **arguments) == \
-                upstream(**given, **arguments), (case, given, arguments)
+                upstream(**given, **arguments, length_unit='mm'), (case, given, arguments)
 
 
 @pytest.mark.gui

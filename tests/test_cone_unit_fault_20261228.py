@@ -153,18 +153,18 @@ def test_zero_moments_and_cylinders_are_not_recognised_and_torsion_alone_is(appl
     assert not cone_unit_fault.cylinder_has_fault(app._line_to_struc['line3'][5])
 
 
-@pytest.mark.parametrize('unit', [1.0, 1000.0], ids=['metres', 'millimetres'])
-def test_stresses_of_geometry_in_metres_or_millimetres_are_not_recognised(unit):
-    geometry = dict(shell_t=0.03 * unit, shell_radius=2.0 * unit, cone_r1=2.0 * unit, cone_r2=3.0 * unit,
-                    cone_alpha=18.0, shell_lenght_l=3.0 * unit, conical=True, psd=-0.05, geometry=9,
-                    shell_spacing=3.0 * unit, CylinderAndCurvedPlate=CylinderAndCurvedPlate)
+@pytest.mark.parametrize('small_end', [75.0, 2000.0])
+def test_the_pair_of_a_correct_conversion_is_not_recognised(small_end):
+    geometry = dict(shell_t=small_end / 60, shell_radius=small_end, cone_r1=small_end, cone_r2=1.5 * small_end,
+                    cone_alpha=18.0, shell_lenght_l=3000.0, conical=True, psd=-0.05, geometry=9,
+                    shell_spacing=3000.0, CylinderAndCurvedPlate=CylinderAndCurvedPlate)
     sasd, smsd, tTsd, tQsd, shsd = CURRENT(forces=[500, 800, 600, 50, 50, 0], **geometry)
-    stress = 1.0 if unit == 1.0 else 1e6
-    main = {'geometry': [9], 'smsd': [smsd * stress], 'tTsd': [tTsd * stress], 'cone M1sd': [800],
+    main = {'geometry': [9], 'smsd': [smsd * 1e6], 'tTsd': [tTsd * 1e6], 'cone M1sd': [800],
             'cone M2sd': [600], 'cone Tsd': [50]}
-    shell = {'cone r1': [2.0], 'cone r2': [3.0], 'cone alpha': [18.0], 'plate_thk': [0.03]}
+    shell = {'cone r1': [small_end / 1000], 'cone r2': [1.5 * small_end / 1000], 'cone alpha': [18.0],
+             'plate_thk': [small_end / 60000]}
     assert not cone_unit_fault.has_fault(main, shell)
-    assert cone_unit_fault.has_fault(dict(main, smsd=[smsd * stress / 1000]), shell)
+    assert cone_unit_fault.has_fault(dict(main, smsd=[smsd * 1e6 / 1000]), shell)
 
 
 # -- opening ----------------------------------------------------------------------------------------------------------
