@@ -226,11 +226,14 @@ def test_the_studies_give_weight_and_cost_for_every_kind_of_cylinder(application
     assert len(rows) == 2 and all(row['status'] == 'OK' and row['weight'] > 0 for row in rows), (rows, app.messages)
     window.run_cost_study({'steel': 1.0, 'weld': 1.0})
     assert len(reports) == 1 and window._opt_results[0] is not None, app.messages
-    # An independent count of the cost: the weight by hand, the weld metric of that cylinder.
+    # Counted by hand: the weight in _hand_weight; the weld of r 3 m, 10 m long, thk 40 mm and webs of 30 mm: the
+    # largest leg, 12 mm, so 0.5 * 0.012^2 * 7850 = 0.5652 kg/m; circumference 18.8496 m; two lines for each T:
+    #   longitudinals: 18.8496 / 0.8 = 23.5619 of 10 m, 471.239 m, 266.344 kg
+    #   ring stiffeners, pitch 5 m: 2, 75.398 m, 42.615 kg; heavy frames, pitch 2.5 m: 4, 150.796 m, 85.230 kg
     chosen = window._opt_results[0]
     from tests.test_review_of3_20261228 import _hand_weight  # that module imports this one
     weight = _hand_weight(chosen)
-    weld = op.calc_weld_objective_cylinder(op.cylinder_x(chosen))
+    weld = {'Unstiffened': 0, 'Longitudinal': 266.3442, 'Ring': 127.8452, 'Orthogonally': 394.1895}[domain.split()[0]]
     summary = dict(row[:2] for row in reports[0]['summary'])
     assert float(summary['Weight [kg]']) == pytest.approx(weight, abs=2e-3)
     assert float(summary['Total cost']) == pytest.approx(weight + weld, abs=2e-3)
