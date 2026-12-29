@@ -87,14 +87,16 @@ def message(cylinders):
            'the line are used (add structure, optimiser Return). Until then the usage factor uses the forces.'
 
 
-def ask(name, main, shell):
-    '''The user's choice: 'forces', 'stresses' or None (cancel).'''
+def ask(name, main, shell, stress_input=False):
+    '''The user's choice: 'forces', 'stresses' or None (cancel). stress_input: the stresses are used, not the forces.'''
     from tkinter import messagebox
 
     answer = messagebox.askyesnocancel(
         title='Which loads are right?',
         message=name + ': ' + NOTE + '.\n' + readings(main, shell) +
-        '\n\nYes: the forces are right.\nNo: the stresses are right.\nCancel: change nothing.')
+        '\n\nYes: the forces are right.\nNo: the stresses are right.\nCancel: change nothing.' +
+        ('\n\nWith stress input the forces become one bending moment and a torsion without sign.' if stress_input
+         else ''))
     if answer is None or answer == '':
         return None
     return 'forces' if answer else 'stresses'

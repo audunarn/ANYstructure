@@ -12215,7 +12215,7 @@ class Application():
         if self._faulty_cone is None or self._is_flat_calculation_domain(self._new_calculation_domain.get()):
             return True
         _, main, shell = self._faulty_cone
-        choice = cone_unit_fault.ask(*self._faulty_cone)
+        choice = cone_unit_fault.ask(*self._faulty_cone, stress_input=self._new_shell_stress_or_force.get() == 2)
         if choice is None:
             return False
         for key, value in cone_unit_fault.chosen(main, shell, choice).items():

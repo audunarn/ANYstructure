@@ -380,3 +380,26 @@ def test_the_cylinder_search_counts_rings_with_their_profile_type(application, r
     for key, wanted in zip(('weld', 'built-up', 'steel'), RINGS[ring_type]):
         (got,) = counted[key]
         assert got == pytest.approx(wanted, rel=1e-6), key
+
+
+# -- 5. what stress input does with the forces is said ----------------------------------------------------------------
+@pytest.mark.gui
+def test_the_question_says_what_stress_input_does_with_signed_forces(application, tmp_path, monkeypatch):
+    tk, app = application
+    cones._open(app, cones._old_file(app, FORCE, tmp_path, monkeypatch, Msd=-800, M2sd=600, Tsd=-50))
+    factors = {}
+    for mode in (FORCE, STRESS):
+        app._line_to_struc.pop('line4', None)
+        _select(app, 'line3')
+        _select(app, 'line4')
+        app._new_shell_stress_or_force.set(mode)
+        questions = cones._answer(tk, app, monkeypatch, 'forces')
+        app.new_structure()
+        (question,) = questions
+        stored = app._line_to_struc['line4'][5]
+        forces = [stored.get_main_properties()['cone ' + name][0] for name in ('M1sd', 'M2sd', 'Tsd')]
+        wanted = [-800, 600, -50] if mode == FORCE else [1000, 0, 50]
+        assert forces == pytest.approx(wanted, rel=1e-6)
+        assert ('one bending moment and a torsion without sign' in question) is (mode == STRESS)
+        factors[mode] = stored.get_utilization_factors()['Unstiffened conical shell']
+    assert factors[FORCE] == pytest.approx(factors[STRESS], rel=1e-6)
