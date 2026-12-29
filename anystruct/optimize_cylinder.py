@@ -11,8 +11,10 @@ from multiprocessing import cpu_count
 
 try:
     from anystruct import solver_feedback
+    from anystruct import cone_unit_fault
 except ModuleNotFoundError:
     from ANYstructure.anystruct import solver_feedback
+    from ANYstructure.anystruct import cone_unit_fault
 try:
     import anystruct.main_application as main_application
     import anystruct.optimize as op
@@ -81,8 +83,10 @@ class CreateOptimizeCylinderWindow():
             image_dir = app._root_dir + '\\images\\'
             self._root_dir = app._root_dir
             self._ML_buckling = app._ML_buckling
+            self._made_for = app._active_line, solver_feedback.line_state(app, app._active_line)
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1700x1000')
         self._frame.grab_set()
@@ -776,12 +780,21 @@ class CreateOptimizeCylinderWindow():
         self._initial_cylinder_obj.smsd = self._new_smsd.get()
         self._initial_cylinder_obj.tTsd = self._new_tTsd.get()
         self._initial_cylinder_obj.tQsd = self._new_tQsd.get()
+        cylinder = self._initial_cylinder_obj
+        # A cone's hoop stress that is its pressure's (force input) follows an edited pressure; left at the old
+        # value, the check would add it as an additional stress.
+        follows_pressure = cylinder.geometry == 9 and self._new_shsd.get() == cylinder.shsd \
+            and op.is_cone_pressure_hoop_stress(cylinder)
         self._initial_cylinder_obj.psd = self._new_design_pressure.get()
+        if follows_pressure:
+            self._new_shsd.set(op.cone_pressure_hoop_stress(cylinder))
         self._initial_cylinder_obj.shsd = self._new_shsd.get()
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
         self._prepare_cylinder_for_optimization()
-        return op.run_optmizataion(initial_structure_obj=self._initial_cylinder_obj,
+        return solver_feedback.solve_unless_closed(
+            self, op.run_optmizataion,
+            initial_structure_obj=self._initial_cylinder_obj,
                                    min_var=self.get_lower_bounds(),
                                    max_var=self.get_upper_bounds(),
                                    lateral_pressure=self._new_design_pressure.get(),
@@ -806,7 +819,7 @@ class CreateOptimizeCylinderWindow():
         cost_window = tk.Toplevel(self._frame)
         cost_window.title('Cylinder cost study')
         cost_window.geometry('360x170')
-        cost_window.grab_set()
+        solver_feedback.modal_child(cost_window, self._frame)
 
         steel_cost = tk.DoubleVar()
         weld_cost = tk.DoubleVar()
@@ -839,6 +852,8 @@ class CreateOptimizeCylinderWindow():
         tk.Button(cost_window, text='Cancel', command=cost_window.destroy, bg='white') \
             .place(x=220, y=110, width=90)
 
+    @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
         self.cost_study_button.config(state=tk.DISABLED)
@@ -878,7 +893,7 @@ class CreateOptimizeCylinderWindow():
                                                    start_x_cyl=350, start_y_cyl=300, text_x=230,
                                                    text_y=110)
 
-        result_x = self._opt_results[0].get_x_opt()
+        result_x = op.cylinder_x(self._opt_results[0])
         result_weight = op.calc_weight_cylinder(result_x)
         result_weld = op.calc_weld_objective_cylinder(
             result_x,
@@ -1009,6 +1024,7 @@ class CreateOptimizeCylinderWindow():
         table_frame.rowconfigure(0, weight=1)
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self):
         '''
         function for button
@@ -1043,14 +1059,14 @@ class CreateOptimizeCylinderWindow():
                                                        CylObj=self._opt_results[0],
                                                        start_x_cyl=350, start_y_cyl=300, text_x=230,
                                                        text_y=110)
-            self._new_sasd.set(self._opt_results[0].sasd)
-            self._new_smsd.set(self._opt_results[0].smsd)
-            self._new_tTsd.set(self._opt_results[0].tTsd)
-            self._new_tQsd.set(self._opt_results[0].tQsd)
+            # The stress entries are the input of the next run and stay; the scaled stresses of the result are said.
             self._new_design_pressure.set(self._opt_results[0].psd)
-            self._new_shsd.set(self._opt_results[0].shsd)
 
-            result_text = 'Optimization result'
+            chosen = self._opt_results[0]
+            result_text = 'Optimization result | Scaled stresses: ' + ', '.join(
+                f'{name} {value / 1e6:g}' for name, value in (
+                    ('sasd', chosen.sasd), ('smsd', chosen.smsd), ('tTsd', chosen.tTsd), ('tQsd', chosen.tQsd),
+                    ('shsd', chosen.shsd))) + ' MPa'
             if self._get_weld_bias_for_optimization() > 0.0:
                 result_text += (
                         ' | Weld bias: '
@@ -1067,9 +1083,7 @@ class CreateOptimizeCylinderWindow():
                                                                'There may be no alternative that is acceptable.\n')
 
         self.run_button.config(bg='green')
-        self.run_button.config(fg='yellow')
-        self.run_button.config(text='RUN OPTIMIZATION')
-        self.run_button.config(relief="raised")
+        self.run_button.config(fg='yellow')  # one_search gives back the text
 
     def _get_weld_study_bias_values(self):
         try:
@@ -1111,7 +1125,7 @@ class CreateOptimizeCylinderWindow():
         if opt_results is None or len(opt_results) == 0 or opt_results[0] is None:
             return row
 
-        result_x = opt_results[0].get_x_opt()
+        result_x = op.cylinder_x(opt_results[0])
 
         try:
             row['weight'] = op.calc_weight_cylinder(result_x)
@@ -1241,6 +1255,8 @@ class CreateOptimizeCylinderWindow():
                 fg='red',
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
+    @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
@@ -1295,11 +1311,11 @@ class CreateOptimizeCylinderWindow():
             self._last_weight_weld_study_rows = list(rows)
             self._last_study_type = 'weight_weld'
             self._show_weight_weld_study_results(rows)
+            self._opt_actual_running_time.config(text='Weight/weld study finished')
         finally:
             self._new_weld_bias.set(original_bias)
             self.weight_weld_study_button.config(state=tk.NORMAL)
             self.run_button.config(state=tk.NORMAL)
-            self._opt_actual_running_time.config(text='Weight/weld study finished')
             self._opt_actual_running_time.update()
 
     def show_previous_weight_weld_study(self):
@@ -1467,6 +1483,7 @@ class CreateOptimizeCylinderWindow():
             all_deltas.append(these_deltas)
         return all_deltas
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         '''
         Estimate the running time of the algorithm.
@@ -1603,6 +1620,8 @@ class CreateOptimizeCylinderWindow():
         Save and close
         :return:
         '''
+        if getattr(self, '_searching', False):
+            return  # a search is running; its result is not there yet
 
         if __name__ == '__main__':
             self._frame.destroy()
@@ -1611,6 +1630,24 @@ class CreateOptimizeCylinderWindow():
         if not self._opt_results or self._opt_results[0] is None:
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
+
+        if not solver_feedback.may_install(self.app, [self._made_for], self.app._active_line):
+            return
+
+        cylinder = self.app._line_to_struc[self.app._active_line][5]
+        if cone_unit_fault.cylinder_has_fault(cylinder):
+            choice = cone_unit_fault.ask(self.app._active_line, cylinder.get_main_properties(),
+                                         cylinder.ShellObj.get_main_properties())
+            if choice is None:
+                return
+            cone_unit_fault.settle_cylinder(cylinder, choice)
+            if choice == 'stresses':  # the search used the forces as saved, which are now others
+                messagebox.showinfo(title='Nothing to return', message='The line now has the forces of its stresses. '
+                                    'The search used the saved forces, so nothing is installed: search again.')
+                self.app.set_selected_variables(self.app._active_line)
+                self.app.update_frame()
+                self._frame.destroy()
+                return
 
         try:
             self.app.on_close_opt_cyl_window(self._opt_results)

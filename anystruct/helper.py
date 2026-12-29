@@ -495,7 +495,10 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
                                               hw = 0, tw = 0, b = 0, tf = 0, CylinderAndCurvedPlate = None,
                                               conical = False, psd = 0, cone_r1 = 0, cone_r2 = 0, cone_alpha = 0,
                                               shell_lenght_l = 0):
-
+    '''
+    Forces (N, Q in kN; M, T in kNm) to stresses or the other way. Lengths are in mm, stresses and psd in MPa (N/mm2),
+    whatever their size: a caller with other units converts first.
+    '''
     hw = 0 if hw is None else hw
     tw = 0 if tw is None else tw
     b = 0 if b is None else b
@@ -519,8 +522,8 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
             Nsd, Msd, Tsd, Qsd = forces
             sasd = (Nsd / 2) / (math.pi * shell_radius * eq_thk) * 1000
             smsd = (Msd/ Itot) * \
-                   (shell_radius + shell_t / 2) * 1000000
-            tTsd = (Tsd* 10 ** 6) / (2 * math.pi * shell_t * math.pow(shell_radius, 2))
+                   (shell_radius + shell_t / 2) * 1e6
+            tTsd = (Tsd * 1e6) / (2 * math.pi * shell_t * math.pow(shell_radius, 2))
             tQsd = Qsd / (math.pi * shell_radius * shell_t) * 1000
             shsd = 0
             return sasd, smsd, tTsd, tQsd, shsd
@@ -529,12 +532,10 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
             r = shell_radius if shell_radius not in [None, 0] else (cone_r1 + cone_r2) / 2
             cos_alpha = math.cos(math.radians(cone_alpha))
             te = shell_t * cos_alpha
-            pressure_factor = 1e6 if max(abs(shell_t), abs(r), abs(shell_lenght_l)) < 100 else 1
-            pressure = psd * pressure_factor
-            sasd = pressure * r / (2 * te) + Nsd / (2 * math.pi * r * te) * 1000
-            smsd = math.sqrt(math.pow(M1sd, 2) + math.pow(M2sd, 2)) * 1000 / (math.pi * math.pow(r, 2) * te)
-            shsd = pressure * r / te
-            tTsd = Tsd * 1000 / (2 * math.pi * math.pow(r, 2) * te)
+            sasd = psd * r / (2 * te) + Nsd / (2 * math.pi * r * te) * 1000
+            smsd = math.sqrt(math.pow(M1sd, 2) + math.pow(M2sd, 2)) * 1e6 / (math.pi * math.pow(r, 2) * te)
+            shsd = psd * r / te
+            tTsd = Tsd * 1e6 / (2 * math.pi * math.pow(r, 2) * te)
             tQsd = math.sqrt(math.pow(Q1sd, 2) + math.pow(Q2sd, 2)) * 1000 / (math.pi * r * te)
             return sasd, smsd, tTsd, tQsd, shsd
 
@@ -542,20 +543,18 @@ def helper_cylinder_stress_to_force_to_stress(stresses = None, forces = None, ge
         if not conical:
             sasd, smsd, tTsd, tQsd, shsd = stresses
             Nsd = (sasd * 2 * math.pi * shell_radius * eq_thk) / 1000
-            Msd = (smsd * Itot) / ((shell_radius + shell_t / 2) * 1000000)
-            Tsd = tTsd * 2 * math.pi * shell_t * math.pow(shell_radius, 2) / 1000000
+            Msd = (smsd * Itot) / ((shell_radius + shell_t / 2) * 1e6)
+            Tsd = tTsd * 2 * math.pi * shell_t * math.pow(shell_radius, 2) / 1e6
             Qsd = tQsd * math.pi * shell_radius * shell_t / 1000
         else:
             r = shell_radius if shell_radius not in [None, 0] else (cone_r1 + cone_r2) / 2
             cos_alpha = math.cos(math.radians(cone_alpha))
             te = shell_t * cos_alpha
-            pressure_factor = 1e6 if max(abs(shell_t), abs(r), abs(shell_lenght_l)) < 100 else 1
-            pressure = psd * pressure_factor
             sasd, smsd, tTsd, tQsd, shsd = stresses
-            Nsd = (sasd - pressure * r / (2 * te)) * (2 * math.pi * r * te) / 1000
-            M1sd = smsd * math.pi * math.pow(r, 2) * te / 1000
+            Nsd = (sasd - psd * r / (2 * te)) * (2 * math.pi * r * te) / 1000
+            M1sd = smsd * math.pi * math.pow(r, 2) * te / 1e6
             M2sd = 0
-            Tsd = tTsd * 2 * math.pi * math.pow(r, 2) * te / 1000
+            Tsd = tTsd * 2 * math.pi * math.pow(r, 2) * te / 1e6
             Q1sd = tQsd * math.pi * r * te / 1000
             Q2sd = 0
             return Nsd, M1sd, M2sd, Tsd, Q1sd, Q2sd, shsd

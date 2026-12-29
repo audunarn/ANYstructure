@@ -23,9 +23,6 @@ def application(monkeypatch):
     from anystruct import main_application
 
     monkeypatch.setattr(main_application.Application, '_prompt_startup_calculation_mode', lambda self: None)
-    # The redraw that a window resize starts 150 ms later restores the selected line's entries, among them the
-    # material factor set below. It comes when the desktop sends a resize, so it must not reach these tests.
-    monkeypatch.setattr(main_application.Application, '_finish_resize', lambda self: None)
     messages = []
     for name in ('showinfo', 'showerror', 'showwarning'):
         monkeypatch.setattr(tk.messagebox, name,
@@ -154,7 +151,7 @@ def _single_window(tk, app, line, method, scale, girder=False, span_change=0.0):
 
 @pytest.mark.gui
 def test_a_pending_resize_of_the_main_window_does_not_undo_the_factor_of_these_tests(application):
-    """A redraw of the selected line restores its factor; a resize starts one 150 ms later, whenever that is."""
+    """A resize starts a redraw of the selected line 150 ms later, whenever that is."""
     tk, app = application
     app._active_line, app._line_is_active = 'line3', True
     app._resize_after_id = app._parent.after(0, app._finish_resize)

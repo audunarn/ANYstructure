@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, MutableMapping
 
-from . import example_data, line_structure, project_io
+from . import cone_unit_fault, example_data, line_structure, project_io
 from .calc_loads import Loads
 from .calc_structure import (
     AllStructure,
@@ -534,11 +534,13 @@ class ProjectOpenService:
 
     @staticmethod
     def assemble(state: ProjectState, defaults: ProjectHydrationDefaults) -> ProjectOpenResult:
-        return ProjectOpenResult(
+        result = ProjectOpenResult(
             state=state,
             transfer=ProjectOpenTransferService.create_transfer(state),
             hydration=ProjectHydrationService.hydrate_objects(state, defaults),
         )
+        cone_unit_fault.warn(cone_unit_fault.faulty_in_lines(result.hydration.line_bundles))
+        return result
 
 
 @dataclass(frozen=True)

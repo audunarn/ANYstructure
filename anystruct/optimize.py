@@ -239,6 +239,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
             builtup_stiffener=builtup_stiffener,
             weld_metric=weld_metric,
             cost_factors=cost_factors,
+            fdwn=fdwn,
+            fup=fup,
         )
 
     if cylinder:
@@ -254,6 +256,8 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
             builtup_stiffener=builtup_stiffener,
             weld_metric=weld_metric,
             cost_factors=cost_factors,
+            fdwn=fdwn,
+            fup=fup,
         )
         return to_return
 
@@ -278,7 +282,7 @@ def run_optmizataion(initial_structure_obj=None, min_var=None, max_var=None, lat
                                         slamming_press=slamming_press, load_pre=load_pre,
                                         opt_girder_prop=opt_girder_prop, processes=processes, ml_algo=ml_algo,
                                         trials=trials, weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
-                                        weld_metric=weld_metric, cost_factors=cost_factors)
+                                        weld_metric=weld_metric, cost_factors=cost_factors, fdwn=fdwn, fup=fup)
     elif algorithm == 'anydetail' and not is_geometric:
         return any_optimize_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pressure, init_filter_weight,
                                  side=side, const_chk=const_chk, fat_dict=fat_dict, fat_press=fat_press_ext_int,
@@ -439,7 +443,7 @@ def any_smart_loop(min_var, max_var, deltas, initial_structure_obj, lateral_pres
                                        init_filter_weight=init_filter, side=side, chk=const_chk, fat_dict=fat_dict,
                                        fat_press=fat_press, slamming_press=slamming_press, processes=processes,
                                        puls_sheet=puls_sheet, puls_acceptance=puls_acceptance, ml_algo=ml_algo,
-                                       weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
+                                       fdwn=fdwn, fup=fup, weld_bias=weld_bias, builtup_stiffener=builtup_stiffener,
                                        weld_metric=weld_metric, cost_factors=cost_factors)
 
     main_iter = _marked_unchecked(main_result[0], notes)
@@ -569,24 +573,8 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     weld_metric = normalize_weld_metric(weld_metric)
     cost_factors = normalize_cost_factors(cost_factors)
 
-    combs = list()
-
-    for idx, str_type in enumerate(range(len(min_var))):
-        if sum(min_var[idx]) == 0:
-            structure_to_check = [(0, 0, 0, 0, 0, 0, 0, 0), ]
-        else:
-            if any([predefiened_stiffener_iter is None, idx == 0]):
-                if initial_structure_obj.LongStfObj is not None:
-                    initial_structure_obj.LongStfObj.stiffener_type = 'T'
-                structure_to_check = any_get_all_combs(min_var[idx], max_var[idx], deltas[idx])
-            else:
-                structure_to_check = any_get_all_combs(
-                    min_var[idx],
-                    max_var[idx],
-                    deltas[idx],
-                    predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
-                )
-        combs.append(structure_to_check)
+    combs = _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structure_obj,
+                                               predefiened_stiffener_iter=predefiened_stiffener_iter)
 
     final_comb = list()
     for shell in combs[0]:
@@ -602,7 +590,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
         to_check = [
             tuple(random.choice(final_comb) + [float('inf'), None, 'p',
                                                (True, True, True, True, True, True, True, False, False, False),
-                                               None, None, 0, 1, 0.5, None, weld_bias, builtup_stiffener,
+                                               None, None, 0, fdwn, fup, None, weld_bias, builtup_stiffener,
                                                weld_metric, cost_factors])
             for dummy in range(10000)
         ]
@@ -631,8 +619,8 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     for val in final_comb:
         final_comb_inc_weight.append(tuple(val + [min_filter_value, None, 'p',
                                                   (True, True, True, True, True, True, True, False, False, False),
-                                                  None, None, 0, 1, 0.5, None, weld_bias, builtup_stiffener,
-                                                  weld_metric, cost_factors]))
+                                                  None, None, 0, fdwn, fup, None, weld_bias,
+                                                  builtup_stiffener, weld_metric, cost_factors]))
 
     pool_processes = _pool_processes(processes, len(final_comb_inc_weight))
     if pool_processes == 1:
@@ -708,7 +696,7 @@ def any_smart_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, lat
     if ass_var == None:
         return None, None, None, False, main_fail
 
-    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, ass_var)
+    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, ass_var, fdwn=fdwn, fup=fup)
     return new_cylinder_obj, main_fail
 
 
@@ -1073,8 +1061,7 @@ def _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structu
     """
     Build per-component cylinder candidate lists.
 
-    This mirrors the component generation in any_smart_loop_cylinder without
-    creating the full Cartesian product.  The SciPy discrete sampler selects
+    Used by both cylinder searches.  The SciPy discrete sampler selects
     integer indices into these component lists.
     """
     component_candidates = []
@@ -1095,6 +1082,8 @@ def _get_cylinder_component_candidates(min_var, max_var, deltas, initial_structu
                     predef_stiffeners=[item.get_tuple() for item in predefiened_stiffener_iter],
                 )
 
+        if idx >= 2:
+            structure_to_check = _with_ring_profile(structure_to_check, initial_structure_obj, heavy=idx == 3)
         component_candidates.append(list(structure_to_check))
 
     return component_candidates
@@ -1222,7 +1211,7 @@ def _scipy_de_failure_result(error):
 def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, trials=100000,
                            use_weight_filter=True, predefiened_stiffener_iter=None,
                            weld_bias=0.0, builtup_stiffener=False,
-                           weld_metric='weld_consumables', cost_factors=None):
+                           weld_metric='weld_consumables', cost_factors=None, fdwn=1, fup=0.5):
     """
     Cylinder optimization using SciPy differential evolution over discrete
     component candidate indices.
@@ -1276,8 +1265,8 @@ def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, tria
                 None,
                 None,
                 0,
-                1,
-                0.5,
+                fdwn,
+                fup,
                 None,
                 weld_bias,
                 builtup_stiffener,
@@ -1342,7 +1331,7 @@ def scipy_de_loop_cylinder(min_var, max_var, deltas, initial_structure_obj, tria
     if best_result is None:
         return None, None, None, False, main_fail
 
-    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, best_result[2])
+    new_cylinder_obj = create_new_cylinder_obj(initial_structure_obj, best_result[2], fdwn=fdwn, fup=fup)
     return new_cylinder_obj, main_fail
 
 
@@ -1352,7 +1341,7 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                              slamming_press=None, predefiened_stiffener_iter=None, processes=None, ml_algo=None,
                              algorithm='anysmart', trials=10000,
                              weld_bias=0.0, builtup_stiffener=False, weld_metric='weld_consumables',
-                             cost_factors=None):
+                             cost_factors=None, fdwn=1, fup=0.5):
     ''' Searching multiple sections using the smart loop. '''
 
     all_obj = []
@@ -1384,6 +1373,8 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                 builtup_stiffener=builtup_stiffener,
                 weld_metric=weld_metric,
                 cost_factors=cost_factors,
+                fdwn=fdwn,
+                fup=fup,
             )
         else:
             opt_obj = any_smart_loop(min_var=min_var, max_var=max_var, deltas=deltas, initial_structure_obj=struc_obj,
@@ -1395,7 +1386,7 @@ def any_smart_loop_geometric(min_var, max_var, deltas, initial_structure_obj, la
                                      predefiened_stiffener_iter=this_predefiened_objects, processes=processes,
                                      ml_algo=ml_algo, weld_bias=weld_bias,
                                      builtup_stiffener=builtup_stiffener, weld_metric=weld_metric,
-                                     cost_factors=cost_factors)
+                                     cost_factors=cost_factors, fdwn=fdwn, fup=fup)
 
         if opt_obj and opt_obj[0] is not None:
             # Kept for the confidence check of the chosen panel; the field pressures are not otherwise returned.
@@ -1413,7 +1404,7 @@ def geometric_summary_search(min_var=None, max_var=None, deltas=None, initial_st
                              algorithm='anysmart', predefiened_stiffener_iter=None, reiterate=True,
                              processes=None, slamming_press=None, load_pre=False, opt_girder_prop=None,
                              ml_algo=None, trials=10000, weld_bias=0.0, builtup_stiffener=False,
-                             weld_metric='weld_consumables', cost_factors=None):
+                             weld_metric='weld_consumables', cost_factors=None, fdwn=1, fup=0.5):
     '''Geometric optimization of all relevant sections. '''
     try:
         weld_bias = min(max(float(weld_bias), 0.0), 1.0)
@@ -1560,7 +1551,7 @@ def geometric_summary_search(min_var=None, max_var=None, deltas=None, initial_st
                                                            weld_bias=weld_bias,
                                                            builtup_stiffener=builtup_stiffener,
                                                            weld_metric=weld_metric,
-                                                           cost_factors=cost_factors)
+                                                           cost_factors=cost_factors, fdwn=fdwn, fup=fup)
 
             # Finding weight of this solution.
 
@@ -1689,7 +1680,7 @@ def any_constraints_cylinder(x, obj: calc.CylinderAndCurvedPlate, init_weight, l
                  'Column stability': 2, 'UF longitudinal stiffeners': 3,
                  'Stiffener check': 4, 'UF ring stiffeners': 5, 'UF ring frame': 6, 'Check OK': 7}
 
-    calc_obj = create_new_cylinder_obj(obj, x)
+    calc_obj = create_new_cylinder_obj(obj, x, fdwn=fdwn, fup=fup)
 
     optimizing = True
     try:
@@ -2417,7 +2408,7 @@ def _candidate_value_or_default(value, default):
     return value
 
 
-def create_new_cylinder_obj(init_obj, x_new):
+def create_new_cylinder_obj(init_obj, x_new, fdwn=1, fup=1):
     """
     Create a new cylinder object for a candidate geometry.
 
@@ -2459,15 +2450,22 @@ def create_new_cylinder_obj(init_obj, x_new):
         0.0 if long_obj is None else x_new[1][5],
     )
 
-    new_stresses = stress_scaling_cylinder(x_old, x_new_stress_scaling, stress_press)
+    new_stresses = stress_scaling_cylinder(x_old, x_new_stress_scaling, stress_press, fdwn=fdwn, fup=fup)
     new_obj = copy.deepcopy(init_obj)
-    new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd, new_obj.shsd = new_stresses
+    if not is_conical:
+        new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd, new_obj.shsd = new_stresses
     new_obj.ShellObj.thk = x_new[0][0]
     if is_conical:
         new_obj.ShellObj.set_conical_geometry(new_cone_r1, new_cone_r2, new_cone_length)
         new_obj.panel_spacing = new_obj.ShellObj.cone_equivalent_length()
     else:
         new_obj.ShellObj.radius = x_new[0][1]
+        # Ring spacing, shell length and total length are bounds the user enters. Zero or none: not entered; a value
+        # that differs from the present one by rounding only (mm and back) keeps the present one.
+        for name, index in (('dist_between_rings', 2), ('length_of_shell', 3), ('tot_cyl_length', 4)):
+            value, present = _candidate_float(x_new[0], index), getattr(new_obj.ShellObj, name)
+            if value > 0 and not (present is not None and math.isclose(value, present, rel_tol=1e-12)):
+                setattr(new_obj.ShellObj, name, value)
 
     if long_obj is None:
         if not is_conical:
@@ -2481,7 +2479,34 @@ def create_new_cylinder_obj(init_obj, x_new):
         if hasattr(new_obj.LongStfObj, 's'):
             _set_mm_attr(new_obj.LongStfObj, 's', x_new[1][0] * 1000.0)
 
+    if is_conical:
+        _set_cone_stresses(init_obj, new_obj, scaled_hoop=new_stresses[4])
+
     return new_obj
+
+
+def cone_pressure_hoop_stress(obj):
+    '''The hoop stress the pressure gives at the small end of a cone, Pa.'''
+    shell = obj.ShellObj
+    return obj.conical_stress_state(min(shell.cone_r1, shell.cone_r2))['shsd']
+
+
+def is_cone_pressure_hoop_stress(obj):
+    '''True if the hoop stress of the cone is that of its pressure (force input), and not an additional one.'''
+    return math.isclose(obj.shsd, cone_pressure_hoop_stress(obj), rel_tol=1e-9, abs_tol=1e-6)
+
+
+def _set_cone_stresses(init_obj, new_obj, scaled_hoop):
+    '''
+    The cone check derives its stresses from the forces, the pressure and the geometry. The candidate holds those of
+    its own geometry at the small end; scaling the present ones as well would be a second, different set. Only an
+    additional hoop stress (stress input) is a stress of its own and is scaled.
+    '''
+    shell = new_obj.ShellObj
+    state = new_obj.conical_stress_state(min(shell.cone_r1, shell.cone_r2))
+    new_obj.sasd, new_obj.smsd, new_obj.tTsd, new_obj.tQsd = (state[name] for name in ('sasd', 'smsd', 'tTsd', 'tQsd'))
+    # Assigned after the geometry: ANYbuckling notes at assignment whether this is the pressure's hoop stress.
+    new_obj.shsd = state['shsd'] if is_cone_pressure_hoop_stress(init_obj) else scaled_hoop
 
 
 def _candidate_float(x, index, default=0.0):
@@ -2889,7 +2914,7 @@ def calc_weld_consumable_cylinder(x, density=7850.0, weld_area_factor=0.5,
     except Exception:
         return float('inf')
     shell_thk = _safe_float(shell[0]); radius = _safe_float(shell[1])
-    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(shell[3])
+    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(_heavy_frame_pitch(x))
     cylinder_length = _safe_float(shell[4])
     if shell_thk <= 0.0 or radius <= 0.0 or cylinder_length <= 0.0:
         return float('inf')
@@ -2947,7 +2972,7 @@ def calc_weld_length_cylinder(x, include_web_to_flange=False):
         return float('inf')
 
     shell_thk = _safe_float(shell[0]); radius = _safe_float(shell[1])
-    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(shell[3])
+    ring_stf_spacing = _safe_float(shell[2]); ring_frame_spacing = _safe_float(_heavy_frame_pitch(x))
     cylinder_length = _safe_float(shell[4])
     if shell_thk <= 0.0 or radius <= 0.0 or cylinder_length <= 0.0:
         return float('inf')
@@ -2966,20 +2991,22 @@ def calc_weld_length_cylinder(x, include_web_to_flange=False):
                 weld_length += num_long_stf * cylinder_length * 2.0
 
     if _component_has_stiffener_geometry(ring_stf) and ring_stf_spacing > 0.0:
+        ring_web_h = _safe_float(ring_stf[2])
         ring_fl_w = _safe_float(ring_stf[4]); ring_fl_thk = _safe_float(ring_stf[5])
         num_ring_stf = cylinder_length / ring_stf_spacing
         weld_lines_to_shell = _get_plate_to_stiffener_weld_lines(_get_stiffener_type_from_x(ring_stf))
         weld_length += num_ring_stf * circumference * weld_lines_to_shell
         if include_web_to_flange and ring_fl_w > 0.0 and ring_fl_thk > 0.0:
-            weld_length += num_ring_stf * circumference * 2.0
+            weld_length += num_ring_stf * 2.0 * math.pi * max(radius - ring_web_h, 0.0) * 2.0
 
     if _component_has_stiffener_geometry(ring_frame) and ring_frame_spacing > 0.0:
+        frame_web_h = _safe_float(ring_frame[2])
         frame_fl_w = _safe_float(ring_frame[4]); frame_fl_thk = _safe_float(ring_frame[5])
         num_ring_frames = cylinder_length / ring_frame_spacing
         weld_lines_to_shell = _get_plate_to_stiffener_weld_lines(_get_stiffener_type_from_x(ring_frame))
         weld_length += num_ring_frames * circumference * weld_lines_to_shell
         if include_web_to_flange and frame_fl_w > 0.0 and frame_fl_thk > 0.0:
-            weld_length += num_ring_frames * circumference * 2.0
+            weld_length += num_ring_frames * 2.0 * math.pi * max(radius - frame_web_h, 0.0) * 2.0
 
     return weld_length
 
@@ -3120,6 +3147,51 @@ def calc_weight_pso_section(x, *args):
     return tot_weight
 
 
+def cylinder_x(obj):
+    '''
+    The dimensions of a cylinder object as a candidate tuple [shell, longitudinal, ring stiffener, ring frame].
+    ANYbuckling's get_x_opt() does this, but fails for ring stiffeners and frames (it reads 's', they have 'spacing').
+    '''
+    shell = obj.ShellObj
+    if obj.geometry == 9:
+        first = [shell.thk, shell.cone_equivalent_radius()] + [shell.cone_equivalent_length()] * 3 + \
+                [shell.cone_r1, shell.cone_r2, shell.cone_length]
+    else:
+        first = [shell.thk, shell.radius, shell.dist_between_rings, shell.length_of_shell, shell.tot_cyl_length,
+                 np.nan, np.nan, np.nan]
+
+    def stiffener(part, spacing=None):
+        if part is None:
+            return [0] * 8
+        return [part.spacing / 1000 if spacing is None else spacing, np.nan, part.hw / 1000, part.tw / 1000,
+                part.b / 1000, part.tf / 1000, np.nan, part.stiffener_type]
+
+    return [first, stiffener(obj.LongStfObj), stiffener(obj.RingStfObj),
+            stiffener(obj.RingFrameObj, obj.length_between_girders or 0)]
+
+
+def _heavy_frame_pitch(x):
+    '''
+    The pitch [m] of the heavy ring frames of a candidate: its own (the length between girders, x[3][0]), and the shell
+    length L if none is given. As for the ring stiffeners, the number of frames is length / pitch, not rounded and
+    with no extra frame at the ends.
+    '''
+    pitch = _candidate_float(x[3], 0)
+    return pitch if pitch > 0 else x[0][3]
+
+
+def _with_ring_profile(candidates, cylinder, heavy):
+    '''
+    The candidates of the ring stiffeners, or of the heavy ring frames, with what the bounds do not hold: the profile
+    type of the cylinder's rings, which the search does not change, and the pitch of the heavy frames.
+    '''
+    part = getattr(cylinder, 'RingFrameObj' if heavy else 'RingStfObj', None)
+    if part is None:
+        return candidates
+    pitch = getattr(cylinder, 'length_between_girders', None) or 0
+    return [(pitch if heavy else item[0],) + tuple(item[1:7]) + (part.stiffener_type,) for item in candidates]
+
+
 def calc_weight_cylinder(x):
     '''
     Calculation of total weigth.
@@ -3143,13 +3215,13 @@ def calc_weight_cylinder(x):
         shell_length = x[0][4]
         representative_radius = x[0][1]
 
-    if sum(x[1][0:8]) != 0:
+    if sum(x[1][0:6]) != 0:  # the rest: nan and the stiffener type
         num_long_stf = 2 * math.pi * representative_radius / x[1][0]
         long_stf_area = x[1][2] * x[1][3] + x[1][4] * x[1][5]
         long_stf_volume = long_stf_area * shell_length * num_long_stf
     else:
         long_stf_volume = 0
-    if sum(x[2][0:8]) != 0:
+    if sum(x[2][0:6]) != 0:
         num_ring_stf = shell_length / x[0][2]
         ring_stf_volume = math.pi * (math.pow(representative_radius, 2) -
                                      math.pow(representative_radius - x[2][2], 2)) * x[2][3] + \
@@ -3157,8 +3229,8 @@ def calc_weight_cylinder(x):
         ring_stf_tot_vol = ring_stf_volume * num_ring_stf
     else:
         ring_stf_tot_vol = 0
-    if sum(x[3][0:8]) != 0:
-        num_ring_girder = shell_length / x[0][3]
+    if sum(x[3][0:6]) != 0:
+        num_ring_girder = shell_length / _heavy_frame_pitch(x)
         ring_frame_volume = math.pi * (math.pow(representative_radius, 2) -
                                        math.pow(representative_radius - x[3][2], 2)) * x[3][3] + \
                             2 * math.pi * (representative_radius - x[3][2]) * x[3][4] * x[3][5]
@@ -3174,7 +3246,7 @@ def calc_weight_cylinder(x):
     return (long_stf_volume + ring_stf_tot_vol + tot_ring_frame_vol + shell_volume) * 7850
 
 
-def stress_scaling_cylinder(x1, x2, stress1):
+def stress_scaling_cylinder(x1, x2, stress1, fdwn=1, fup=1):
     '''
     Scale stresses of a stiffened cylinder.
 
@@ -3208,7 +3280,14 @@ def stress_scaling_cylinder(x1, x2, stress1):
 
     # Torsional, shear and hoop changes by cylinder thickness.
 
-    return sasd1 * (thk_eq1 / thk_eq2), smsd1 * (Itot1 / Itot2), tTsd1 * (t1 / t2), tQsd1 * (t1 / t2), shsd1 * (t1 / t2)
+    # fup and fdwn say how much of the change is used where the stress goes down and up, as for flat panels. 1 is all.
+    def scaled(stress, old, new):
+        if (fdwn if new <= old else fup) == 1:
+            return stress * (old / new)
+        return stress_scaling(stress, old, new, fdwn=fdwn, fup=fup)
+
+    return (scaled(sasd1, thk_eq1, thk_eq2), scaled(smsd1, Itot1, Itot2), scaled(tTsd1, t1, t2), scaled(tQsd1, t1, t2),
+            scaled(shsd1, t1, t2))
 
 
 def stress_scaling(sigma_old, t_old, t_new, fdwn=1, fup=0.5):

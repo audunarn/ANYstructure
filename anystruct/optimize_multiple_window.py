@@ -6,6 +6,7 @@ from tkinter import messagebox
 from tkinter.filedialog import askopenfilenames
 from multiprocessing import Pool, cpu_count, current_process
 import copy
+import math
 import os
 import types
 import numpy as np
@@ -149,6 +150,7 @@ class CreateOptimizeMultipleWindow():
             self._ML_buckling = app._ML_buckling
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1850x1250')
         self._frame.grab_set()
@@ -168,6 +170,8 @@ class CreateOptimizeMultipleWindow():
         # ----------------------------------COPIED FROM OPTIMIZE_WINDOW-----------------------------------------------
 
         self._opt_results = {}
+        self._made_for = {}  # line: its state when its result was made
+        self._searched_with = {}  # line: the main window's choice at its search, and the checks of the search
         self._opt_actual_running_time = tk.Label(self._frame, text='')
 
         tk.Frame(self._frame, width=770, height=5, bg="grey", colormap="new").place(x=20, y=95)
@@ -367,7 +371,7 @@ class CreateOptimizeMultipleWindow():
         self._new_check_slamming.set(False)
         self._new_check_local_buckling.set(True)
         self._new_harmonizer.set(False)
-        self._keep_spacing.set(False)
+        self._keep_spacing.set(True)  # the search has always kept the spacing of each line; untick to search it
         self._new_check_semi_analytical_buckling.set(False)
         self._new_check_ml_buckling.set(False)
         self._new_check_ml_numeric_buckling.set(False)
@@ -407,7 +411,7 @@ class CreateOptimizeMultipleWindow():
         self._new_weld_bias.trace_add('write', self._update_weld_bias_label)
         self._new_weld_metric.trace_add('write', self._update_weld_bias_label)
 
-        self.running_time_per_item = 1.009943181818182e-5
+        self.running_time_per_item = 2.5e-4  # seconds per candidate, one process (4375 take about 1.1 s)
         self._runnig_time_label.config(text=str(self.get_running_time()))
         tk.Label(self._frame, text='Select algorithm type --->', font='Verdana 8 bold').place(x=start_x + dx * 8,
                                                                                               y=start_y + 1 * dy)
@@ -468,6 +472,7 @@ class CreateOptimizeMultipleWindow():
                                                                                         y=start_y + 13 * dy)
         tk.Checkbutton(self._frame, variable=self._new_harmonizer).place(x=1070, y=352)
         tk.Checkbutton(self._frame, variable=self._keep_spacing).place(x=1070, y=379)
+        self.trace_keep_spacing_check()
 
         # Optimization objective bias. 0.0 keeps the old weight-only behaviour.
         objective_x = 1070
@@ -707,10 +712,11 @@ class CreateOptimizeMultipleWindow():
         return (1.0 - weld_bias) * weight + weld_bias * weld
 
     def trace_keep_spacing_check(self, *args):
-        if self._keep_spacing.get():
-            self._ent_spacing_lower.configure({"background": "red"})
-            self._ent_delta_spacing.configure({"background": "red"})
-            self._ent_spacing_upper.configure({"background": "red"})
+        """The spacing entries are red while they are not used."""
+        colour = 'red' if self._keep_spacing.get() else 'white'
+        for entry in (self._ent_spacing_lower, self._ent_delta_spacing, self._ent_spacing_upper):
+            entry.configure({"background": colour})
+        self.schedule_running_time_update()
 
     def selected_algorithm(self, event):
         '''
@@ -837,6 +843,7 @@ class CreateOptimizeMultipleWindow():
                 'slamming pressure': slamming_pressure, 'fatigue object': fat_obj}
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self):
         '''
         Function when pressing the optimization botton inside this window.
@@ -844,6 +851,7 @@ class CreateOptimizeMultipleWindow():
         '''
         self.run_button.config(bg='white')
         self._opt_results = {}
+        self._searched_with = {}
         t_start = time.time()
 
         self.progress_bar.config(maximum=len(self._active_lines))
@@ -869,6 +877,9 @@ class CreateOptimizeMultipleWindow():
 
         for line in self._active_lines:
             init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
+            if getattr(self, 'app', None) is not None:
+                self._made_for[line] = solver_feedback.line_state(self.app, line)
+                self._searched_with[line] = solver_feedback.main_window_choice(self.app), contraints
             self._apply_material_factor_to_structure(init_obj, selected_mat_fac)
 
             if __name__ == '__main__':
@@ -894,7 +905,9 @@ class CreateOptimizeMultipleWindow():
             else:
                 predefined_stiffener_iter = None
 
-            self._opt_results[line] = list(op.run_optmizataion(init_obj, self.get_lower_bounds(init_obj),
+            self._opt_results[line] = list(solver_feedback.solve_unless_closed(
+                self, op.run_optmizataion,
+                init_obj, self.get_lower_bounds(init_obj),
                                                                self.get_upper_bounds(init_obj),
                                                                lateral_press, self.get_deltas(),
                                                                algorithm=self._new_algorithm.get(),
@@ -1169,7 +1182,7 @@ class CreateOptimizeMultipleWindow():
                 slamming_pressure = input_pressures['slamming pressure']
                 chk_calc_obj = self._opt_results[slave_line][1]
 
-                chk_result = list(op.run_optmizataion(chk_calc_obj,
+                chk_result = list(solver_feedback.solve_unless_closed(self, op.run_optmizataion, chk_calc_obj,
                                                       master_x[0:6] + [chk_calc_obj.Plate.span,
                                                                        chk_calc_obj.Plate.girder_lg],
                                                       master_x[0:6] + [chk_calc_obj.Plate.span,
@@ -1244,7 +1257,8 @@ class CreateOptimizeMultipleWindow():
 
         if algorithm in ['random', 'random_no_delta', 'scipy_de']:
             try:
-                return int(self._new_algorithm_random_trials.get() * self.running_time_per_item) * active_line_count
+                return math.ceil(self._new_algorithm_random_trials.get() * self.running_time_per_item
+                                 * active_line_count)
             except Exception:
                 return 0
 
@@ -1291,7 +1305,7 @@ class CreateOptimizeMultipleWindow():
             else:
                 number_of_combinations = n_spacing * n_plate * n_web_h * n_web_thk * n_fl_w * n_fl_thk
 
-            return int(number_of_combinations * self.running_time_per_item) * active_line_count
+            return math.ceil(number_of_combinations * self.running_time_per_item * active_line_count)
         except Exception:
             return 0
 
@@ -1556,6 +1570,7 @@ class CreateOptimizeMultipleWindow():
         usage[~(usage > -np.inf)] = np.inf  # not a number or -infinity: fails, as solver_feedback.usage
         return sort_again
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         """
         Estimate the running time of the algorithm and keep buckling checks mutually exclusive.
@@ -1619,10 +1634,10 @@ class CreateOptimizeMultipleWindow():
         Return an numpy array of upper bounds.
         :return:
         '''
-        if self._keep_spacing:
+        if self._keep_spacing.get():
             spacing = obj.Plate.get_s()
         else:
-            spacing = self._new_spacing_lower.get() / 1000
+            spacing = self._new_spacing_upper.get() / 1000
         return np.array([spacing, self._new_pl_thk_upper.get() / 1000,
                          self._new_web_h_upper.get() / 1000, self._new_web_thk_upper.get() / 1000,
                          self._new_fl_w_upper.get() / 1000, self._new_fl_thk_upper.get() / 1000,
@@ -1633,7 +1648,7 @@ class CreateOptimizeMultipleWindow():
         Return an numpy array of lower bounds.
         :return:
         '''
-        if self._keep_spacing:
+        if self._keep_spacing.get():
             spacing = obj.Plate.get_s()
         else:
             spacing = self._new_spacing_lower.get() / 1000
@@ -2056,6 +2071,8 @@ class CreateOptimizeMultipleWindow():
         Save and close
         :return:
         '''
+        if getattr(self, '_searching', False):
+            return  # a search is running; its result is not there yet
         if __name__ == '__main__':
             self._frame.destroy()
             return
@@ -2072,6 +2089,14 @@ class CreateOptimizeMultipleWindow():
                     messagebox.showinfo(title='None in results, cannot return', message='None in results, c'
                                                                                         'annot return values.')
                     return
+
+            if not solver_feedback.may_install(self.app, [(line, self._made_for.get(line)) for line in to_return]):
+                return
+
+            if not solver_feedback.accepts_present_choice(
+                    self.app, {line: result[0] for line, result in to_return.items()}, self._searched_with,
+                    self._frame):
+                return
 
             self.app.on_close_opt_multiple_window(to_return)
             messagebox.showinfo(title='Return info', message='Returning: ' + str(list(to_return.keys())) +

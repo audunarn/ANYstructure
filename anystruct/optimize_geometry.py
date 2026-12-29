@@ -250,6 +250,7 @@ class CreateOptGeoWindow():
         self._opt_structure = {}
         self._opt_frames_obj = []
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         self._frame.wm_title("Optimize structure")
         self._frame.geometry('1800x1050')
         self._frame.grab_set()
@@ -883,6 +884,7 @@ class CreateOptGeoWindow():
         self.draw_select_canvas(opt_results=self._geo_results)
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self, load_pre=False, save_results=False, harmonize=False):
         '''
         Function when pressing the optimization botton inside this window.
@@ -993,7 +995,9 @@ class CreateOptGeoWindow():
                     this_max_var = copy.deepcopy(max_var)
                     this_max_var[0] = spacing
 
-                    geo_results = op.run_optmizataion(initial_structure_obj=init_objects, min_var=this_min_var,
+                    geo_results = solver_feedback.solve_unless_closed(
+                        self, op.run_optmizataion,
+                        initial_structure_obj=init_objects, min_var=this_min_var,
                                                       max_var=this_max_var, lateral_pressure=lateral_press,
                                                       deltas=self.get_deltas(), algorithm=self._new_algorithm.get(),
                                                       trials=self._new_algorithm_random_trials.get(),
@@ -1027,7 +1031,9 @@ class CreateOptGeoWindow():
                     geo_results[fraction] = resulting_geo[best_idx][fraction]
 
             else:
-                geo_results = op.run_optmizataion(initial_structure_obj=init_objects, min_var=self.get_lower_bounds(),
+                geo_results = solver_feedback.solve_unless_closed(
+                    self, op.run_optmizataion,
+                    initial_structure_obj=init_objects, min_var=self.get_lower_bounds(),
                                                   max_var=self.get_upper_bounds(), lateral_pressure=lateral_press,
                                                   deltas=self.get_deltas(), algorithm=self._new_algorithm.get(),
                                                   trials=self._new_algorithm_random_trials.get(), side=pressure_side,
@@ -1289,6 +1295,7 @@ class CreateOptGeoWindow():
                          float(self._new_delta_web_h.get()) / 1000, float(self._new_delta_web_thk.get()) / 1000,
                          float(self._new_delta_fl_w.get()) / 1000, float(self._new_delta_fl_thk.get()) / 1000])
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         '''
         Estimate the running time of the algorithm.

@@ -1,4 +1,5 @@
 # This is where the optimization is done.
+import math
 import tkinter as tk
 from _tkinter import TclError
 import numpy as np
@@ -79,12 +80,14 @@ class CreateOptimizeWindow():
             image_dir = app._root_dir + '\\images\\'
             self._root_dir = app._root_dir
             self._ML_buckling = app._ML_buckling
+            self._made_for = app._active_line, solver_feedback.line_state(app, app._active_line)
 
         self._predefined_stiffener_iter = None
         self._is_unstiffened_plate = self._initial_calc_obj.Stiffener is None
         self._has_girder = self._initial_calc_obj.Girder is not None
 
         self._frame = master
+        solver_feedback.cancel_callbacks_on_close(master)
         if self._is_unstiffened_plate:
             window_title = "Optimize unstiffened plate"
         elif self._has_girder:
@@ -298,7 +301,8 @@ class CreateOptimizeWindow():
         self._ent_trans_stress_low = tk.Entry(self._frame, textvariable=self._new_trans_stress_low, width=ent_w)
         self._ent_axial_stress = tk.Entry(self._frame, textvariable=self._new_axial_stress, width=ent_w)
         self._ent_design_pressure = tk.Entry(self._frame, textvariable=self._new_design_pressure, width=ent_w)
-        self._ent_design_pressure_side = tk.OptionMenu(self._frame, self._new_pressure_side, *('p', 's'))
+        self._ent_design_pressure_side = tk.OptionMenu(self._frame, self._new_pressure_side,
+                                                       *('both sides', 'plate side', 'stiffener side'))
         self._ent_shear_stress = tk.Entry(self._frame, textvariable=self._new_shear_stress, width=ent_w)
 
         start_x, start_y, dx, dy = 20, 100, 100, 40
@@ -581,7 +585,8 @@ class CreateOptimizeWindow():
         if self._has_girder:
             self._set_girder_iteration_bounds()
 
-        self._new_pressure_side.set('p')
+        # The line's own setting, so that nothing changes unless the user chooses another side.
+        self._new_pressure_side.set(self._initial_calc_obj.get_main_properties()['main dict']['pressure side'][0])
         self._new_width_lg.set(round(self._initial_calc_obj.Girder.girder_lg, 5) if self._has_girder else 10)
         self._new_span.set(round(self._initial_calc_obj.Plate.span, 5))
         self._new_algorithm.set('anysmart')
@@ -1246,6 +1251,7 @@ class CreateOptimizeWindow():
                  self._fatigue_pressure['p_int']['part']))
 
     def _prepare_structure_for_optimization(self):
+        self._initial_calc_obj._overpressure_side = self._new_pressure_side.get()  # the window's copy
         span = self._new_span.get()
         for part in (self._initial_calc_obj.Plate, self._initial_calc_obj.Stiffener, self._initial_calc_obj.Girder):
             if part is not None:  # SemiAnalytical and ML build their candidates from each part
@@ -1260,7 +1266,15 @@ class CreateOptimizeWindow():
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
         selected_mat_fac = self._prepare_structure_for_optimization()
-        return op.run_optmizataion(self._initial_calc_obj, self.get_lower_bounds(),
+        # What this run searches with, for the check of its result when it is returned.
+        record = dict(pressure=self._new_design_pressure.get(), slamming=self._new_slamming_pressure.get(),
+                                checks=self._get_constraint_tuple(), fat_press=self._get_fatigue_pressure_tuple(),
+                                ml_algo=self._get_ml_algo_for_optimization(),
+                                choice=None if getattr(self, 'app', None) is None
+                                else solver_feedback.main_window_choice(self.app))
+        results = solver_feedback.solve_unless_closed(
+            self, op.run_optmizataion,
+            self._initial_calc_obj, self.get_lower_bounds(),
                                    self.get_upper_bounds(), self._new_design_pressure.get(),
                                    self.get_deltas(), algorithm=self._new_algorithm.get(),
                                    trials=self._new_algorithm_random_trials.get(),
@@ -1279,12 +1293,15 @@ class CreateOptimizeWindow():
                                    builtup_stiffener=self._new_include_builtup_weld.get(),
                                    weld_metric=self._get_weld_metric_for_optimization(),
                                    cost_factors=cost_factors)
+        if results and results[0] is not None:
+            results[0].run_record = record  # follows the accepted candidate; a later run does not replace it
+        return results
 
     def open_cost_study_window(self):
         cost_window = tk.Toplevel(self._frame)
         cost_window.title('Cost study')
         cost_window.geometry('360x170')
-        cost_window.grab_set()
+        solver_feedback.modal_child(cost_window, self._frame)
 
         steel_cost = tk.DoubleVar()
         weld_cost = tk.DoubleVar()
@@ -1318,6 +1335,7 @@ class CreateOptimizeWindow():
             .place(x=220, y=110, width=90)
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_cost_study(self, cost_factors):
         self.run_button.config(state=tk.DISABLED)
         self.cost_study_button.config(state=tk.DISABLED)
@@ -1518,6 +1536,7 @@ class CreateOptimizeWindow():
         return 'T'
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_optimizaion(self):
         '''
         function for button
@@ -1609,9 +1628,7 @@ class CreateOptimizeWindow():
                                                                'There may be no alternative that is acceptable.\n')
 
         self.run_button.config(bg='green')
-        self.run_button.config(fg='yellow')
-        self.run_button.config(text='RUN OPTIMIZATION')
-        self.run_button.config(relief="raised")
+        self.run_button.config(fg='yellow')  # one_search gives back the text
 
     def _return_notes(self):
         '''What the user must know before the result is returned to the line.'''
@@ -1827,6 +1844,7 @@ class CreateOptimizeWindow():
             ).pack(side=tk.TOP, padx=10, pady=(0, 10))
 
     @solver_feedback.errors_shown('Optimisation')
+    @solver_feedback.one_search
     def run_weight_weld_study(self):
         self.pso_parameters = (self._new_swarm_size.get(), self._new_omega.get(), self._new_phip.get(),
                                self._new_phig.get(),
@@ -1881,11 +1899,11 @@ class CreateOptimizeWindow():
             self._last_weight_weld_study_rows = list(rows)
             self._last_study_type = 'weight_weld'
             self._show_weight_weld_study_results(rows)
+            self._opt_actual_running_time.config(text='Weight/weld study finished')
         finally:
             self._new_weld_bias.set(original_bias)
             self.weight_weld_study_button.config(state=tk.NORMAL)
             self.run_button.config(state=tk.NORMAL)
-            self._opt_actual_running_time.config(text='Weight/weld study finished')
             self._opt_actual_running_time.update()
 
     def show_previous_weight_weld_study(self):
@@ -2046,6 +2064,7 @@ class CreateOptimizeWindow():
                            float(self._new_delta_girder_fl_thk.get()) / 1000])
         return np.array(deltas)
 
+    @solver_feedback.estimate_after_search
     def update_running_time(self, *args):
         """
         Estimate the running time of the algorithm.
@@ -2245,6 +2264,8 @@ class CreateOptimizeWindow():
         Save and close
         :return:
         '''
+        if getattr(self, '_searching', False):
+            return  # a search is running; its result is not there yet
 
         if __name__ == '__main__':
             self._frame.destroy()
@@ -2254,12 +2275,85 @@ class CreateOptimizeWindow():
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
 
+        if not solver_feedback.may_install(self.app, [self._made_for], self.app._active_line):
+            return
+
+        if not self._accepted_with_the_lines_loads():
+            return
+
+        record = self._opt_results[0].run_record
+        line = self._made_for[0]
+        if not solver_feedback.accepts_present_choice(self.app, {line: self._opt_results[0]},
+                                                      {line: (record['choice'], record['checks'])}, self._frame):
+            return
+
         try:
             self.app.on_close_opt_window(self._opt_results)
         except (IndexError, TypeError):
             messagebox.showinfo(title='Nothing to return', message='No results to return.')
             return
         self._frame.destroy()
+
+    def _accepted_with_the_lines_loads(self):
+        '''
+        Return does not change the loads of the line. A panel optimised for another design or slamming pressure is
+        checked with the line's own; if it fails, the user chooses whether to install it.
+        '''
+        record = getattr(self._opt_results[0], 'run_record', None)
+        if record is None:
+            messagebox.showinfo(title='Nothing to return', message='It is not known what this result was optimised '
+                                                                   'for. Run the optimisation again.')
+            return False
+        run = record['pressure'], record['slamming']
+        own = self._lateral_pressure, self._slamming_pressure
+        if all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12) for a, b in zip(run, own)):
+            return True
+
+        # The accepted panel as it is: with its own dimensions as the candidate, no stress is scaled.
+        chosen = self._opt_results[0]
+        plate, stiffener, girder = chosen.Plate, chosen.Stiffener, chosen.Girder
+        section = [0, 0, 0, 0] if stiffener is None else [stiffener.get_web_h(), stiffener.get_web_thk(),
+                                                          stiffener.get_fl_w(), stiffener.get_fl_thk()]
+        x = [plate.get_s(), plate.get_pl_thk()] + section + \
+            [plate.span, plate.girder_lg if stiffener is None else stiffener.girder_lg]
+        if girder is not None:
+            x[7] = girder.girder_lg
+            x += [girder.get_web_h(), girder.get_web_thk(), girder.get_fl_w(), girder.get_fl_thk()]
+        elif stiffener is not None:
+            x.append(stiffener.stiffener_type)
+        fatigue = None if self._fatigue_object is None else self._fatigue_object.get_fatigue_properties()
+
+        def check(pressure, slamming):
+            ml_results = op._flat_ml_results_for_candidate(x, chosen, pressure, record['checks'],
+                                                           ml_algo=record['ml_algo'])
+            return op.any_constraints_all(x, chosen, pressure, float('inf'), chk=record['checks'], fat_dict=fatigue,
+                                          fat_press=record['fat_press'], slamming_press=slamming,
+                                          ml_results=ml_results)
+
+        with_line = check(*own)
+        if with_line[0]:
+            return True
+        reason = with_line[1]
+        index = {'Section modulus': 1, 'Local stiffener buckling': 2, 'Buckling': 3, 'Minimum plate thickness': 4,
+                 'Minimum shear area': 5, 'Fatigue': 6, 'Slamming': 7, 'SemiAnalytical': 8,
+                 'Buckling ML-Numeric': 10}.get(reason)
+        factors = ''
+        if index is not None:
+            optimised = check(*run)
+            factors = (f': usage factor {solver_feedback.usage_text(with_line[3][index], False)} '
+                       f'({solver_feedback.usage_text(optimised[3][index], optimised[0])} with the pressure '
+                       f'optimised for)')
+        optimised_for = f'{run[0] * 1000:g} kPa'
+        line_has = f'{own[0] * 1000:g} kPa'
+        if not math.isclose(run[1], own[1], rel_tol=1e-9, abs_tol=1e-12):
+            optimised_for += f' and slamming pressure {run[1]:g}'
+            line_has += f' and slamming pressure {own[1]:g}'
+        return messagebox.askyesno(
+            title="Fails with the line's loads",
+            message=f'The panel was optimised for {optimised_for}, but Return does not change the loads: the line '
+                    f'has {line_has}.\n\nWith the loads of the line it fails the check "{reason}"{factors}.'
+                    f'\n\nInstall the panel anyway?',
+            parent=self._frame)
 
     def algorithm_info(self):
         ''' When button is clicked, info is displayed.'''

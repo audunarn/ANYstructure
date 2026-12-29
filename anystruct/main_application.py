@@ -1,5 +1,6 @@
 import math
 import os  # -*- coding: utf-8 -*-
+import warnings
 import weakref
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
@@ -33,6 +34,7 @@ try:
     import anystruct.optimize as op
     from anystruct.semianalytical_design import design_usage_factors, design_usage_note
     from anystruct import solver_feedback
+    from anystruct import cone_unit_fault
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -74,6 +76,7 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.optimize as op
     from ANYstructure.anystruct.semianalytical_design import design_usage_factors, design_usage_note
     from ANYstructure.anystruct import solver_feedback
+    from ANYstructure.anystruct import cone_unit_fault
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -1558,6 +1561,7 @@ class Application():
         self._new_shell_Qsd = tk.DoubleVar()
         self._new_shell_Q2sd = tk.DoubleVar()
         self._new_shell_psd = tk.DoubleVar()
+        self._faulty_cone = None  # (line, main, shell) properties of the cone the fields got a faulty pair from
         self._new_shell_Nsd.set(500000)
         self._new_shell_Msd.set(500000)
         self._new_shell_M2sd.set(0)
@@ -2842,6 +2846,7 @@ class Application():
         self._new_calculation_domain.set(domain)
         self._new_panel_or_shell.set('shell')
         self._new_shell_stress_or_force.set(2)
+        self._forget_faulty_cone()
         self._new_shell_thk.set(round(thickness_mm, 5))
         self._new_shell_radius.set(round(radius_mm, 5))
         self._new_shell_dist_rings.set(round(distance_between_rings_mm, 5))
@@ -3148,7 +3153,7 @@ class Application():
             return
         if not self._line_is_active:
             return
-        if self._structure_input_is_missing():
+        if self._structure_input_is_missing() or not self._settle_cone_unit_fault():
             return
 
         resolved = self._resolve_new_structure_properties()
@@ -3646,7 +3651,8 @@ class Application():
                                            shell=True, long_stf=True, ring_stf=True, ring_frame=True)
 
         if self._line_is_active and self._active_line in self._line_to_struc.keys():
-            if sync_cylinder_inputs and event == None and self._line_to_struc[self._active_line][5] is not None:
+            if sync_cylinder_inputs and event == None and self._line_to_struc[self._active_line][5] is not None \
+                    and self._faulty_cone is None:  # no side of a faulty pair is made from the other unasked
                 struc_obj = self._line_to_struc[self._active_line][5]
                 if struc_obj.geometry == 9:
                     cone_r1 = self._new_shell_cone_r1.get()
@@ -3859,11 +3865,14 @@ class Application():
     def _finish_resize(self):
         self._resize_after_id = None
 
+        self._redrawing_only = True  # what the user has typed and not applied stays in the entries
         try:
             self.update_frame()
         except Exception:
             # Avoid crashing during early initialization.
             pass
+        finally:
+            self._redrawing_only = False
 
     def _apply_responsive_main_layout(self, width, height):
         """
@@ -7829,7 +7838,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
                                                   text=this_text)
@@ -7848,7 +7857,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
             else:
                 semi_analytical = state.get('SemiAnalytical', {}).get(line, {})
                 semi_analytical_valid = state.get('SemiAnalytical valid', {}).get(line, {})
@@ -7879,7 +7888,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
             else:
                 numeric = state.get('ML buckling numeric', {}).get(line, {})
                 numeric_valid = state.get('ML buckling numeric valid', {}).get(line, {})
@@ -7999,7 +8008,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
                                                   text=this_text)
@@ -8729,6 +8738,9 @@ class Application():
                                                 fill=self._color_text)
                 y_location = 3
                 results = cyl_obj.get_utilization_factors()
+                if cone_unit_fault.cylinder_has_fault(cyl_obj):
+                    self._result_canvas.create_text([x, dy * 2], text=cone_unit_fault.NOTE,
+                                                    font=self._text_size['Text 10 bold'], anchor='nw', fill='red')
 
                 for key, value in results.items():
                     if key in ['Weight', 'Need to check column buckling', 'Column stability UF',
@@ -12185,6 +12197,39 @@ class Application():
             result.geometry,
         )
 
+    def _forget_faulty_cone(self):
+        """The loads of a faulty cone leave the fields. True if there were any."""
+        if self._faulty_cone is None:
+            return False
+        self._faulty_cone = None
+        for name in ('smsd', 'tTsd', 'Msd', 'M2sd', 'Tsd'):
+            getattr(self, '_new_shell_' + name).set(0)
+        return True
+
+    def _settle_cone_unit_fault(self):
+        """
+        Before the loads in the fields are used: if they came from a cone saved with the unit fault, whatever has been
+        edited since, the user says which side is right. Fields not typed over get the consistent pair; after that
+        they are as filled from a sound cone. False: cancelled.
+        """
+        if self._faulty_cone is None or self._is_flat_calculation_domain(self._new_calculation_domain.get()):
+            return True
+        _, main, shell = self._faulty_cone
+        choice = cone_unit_fault.ask(*self._faulty_cone, stress_input=self._new_shell_stress_or_force.get() == 2)
+        if choice is None:
+            return False
+        for key, value in cone_unit_fault.chosen(main, shell, choice).items():
+            name = {'cone M1sd': 'Msd', 'cone M2sd': 'M2sd', 'cone Tsd': 'Tsd'}.get(key, key)
+            variable, scale = getattr(self, '_new_shell_' + name), 1 if key.startswith('cone') else 1e6
+            if variable.get() == main[key][0] / scale:  # not typed over by the user
+                variable.set(value / scale)
+        self._faulty_cone = None
+        return True
+
+    def _cylinder_uf_text(self, line, usage_factor):
+        note = '\n' + cone_unit_fault.NOTE if cone_unit_fault.cylinder_has_fault(self._line_to_struc[line][5]) else ''
+        return str(round(usage_factor, 3)) + note
+
     def _structure_input_is_missing(self):
         if not self._is_flat_calculation_domain(self._new_calculation_domain.get()):
             return False
@@ -12419,6 +12464,10 @@ class Application():
             [5] Cylinder buckling data
         :return:
         '''
+        if (self._line_is_active or getattr(self, '_simplified_calculation_mode', False)) and \
+                self._uses_visible_structure_inputs(pasted_structure, multi_return, toggle_multi, cylinder_return) and \
+                not self._structure_input_is_missing() and not self._settle_cone_unit_fault():
+            return  # cancelled: nothing changes
         self._prepare_new_structure_context(multi_return)
 
         if multi_return is not None:
@@ -12732,6 +12781,8 @@ class Application():
         '''
         Setting the properties in the entry fields to the specified values.
         '''
+        if getattr(self, '_redrawing_only', False):
+            return
         if line in self._line_to_struc:
             all_dict = self._line_to_struc[line][0].get_main_properties()
             main_dict = {}
@@ -12808,6 +12859,7 @@ class Application():
 
                 cylobj = self._line_to_struc[self._active_line][5]
                 all_dicts = cylobj.get_all_properties()
+                had_faulty_loads = self._forget_faulty_cone()
 
                 # Shell data input
                 shell_dict = all_dicts['Shell']
@@ -12845,6 +12897,8 @@ class Application():
                     self._new_shell_Qsd.set(main_dict_cyl['cone Q1sd'][0])
                 if main_dict_cyl.get('cone Q2sd', [None])[0] is not None:
                     self._new_shell_Q2sd.set(main_dict_cyl['cone Q2sd'][0])
+                if cone_unit_fault.has_fault(main_dict_cyl, shell_dict):
+                    self._faulty_cone = self._active_line, main_dict_cyl, shell_dict
 
                 self._new_calculation_domain.set(api_helpers.domain_for_geometry_id(main_dict_cyl['geometry'][0]))
                 self._new_shell_mat_factor.set(main_dict_cyl['material factor'][0])
@@ -12890,6 +12944,8 @@ class Application():
                     self._new_shell_ring_frame_type.set(ring_frame_dict['stf_type'][0])
                     self._new_shell_yield.set(ring_frame_dict['mat_yield'][0] / 1e6)
                     self._new_panel_or_shell.set('shell')
+                if had_faulty_loads and self._faulty_cone is None:
+                    self._sync_selected_cylinder_force_stress_entries()  # the forces are those of this line, too
 
     def get_highest_pressure(self, line, limit_state='ULS'):
         '''
@@ -13169,6 +13225,7 @@ class Application():
         self._line_point_to_point_string = []  # This one ensures that a line is not created on top of a line
         self._accelerations_dict = {'static': 9.81, 'dyn_loaded': 0, 'dyn_ballast': 0}
         self._multiselect_lines = []
+        self._forget_faulty_cone()
 
         # Initsializing the calculation grid used for tank definition
         self._main_grid = grid.Grid(self._grid_dimensions[0], self._grid_dimensions[1])
@@ -13393,11 +13450,18 @@ class Application():
         should represent that selected object.  This avoids stale force values
         from a previously selected cylinder being used/displayed when the GUI is
         currently in "Force input" mode.
+
+        A cone that holds its forces keeps them: the check uses those, and they are
+        shown as stored. Projects saved with the old unit fault hold bending and
+        torsion stresses 1000 times too small beside correct forces (force input);
+        forces made from those would be wrong.
         """
         if self._active_line not in self._line_to_struc:
             return
         struc_obj = self._line_to_struc[self._active_line][5]
         if struc_obj is None:
+            return
+        if struc_obj.geometry == 9 and struc_obj.get_main_properties().get('cone M1sd', [None])[0] is not None:
             return
 
         try:
@@ -13762,10 +13826,12 @@ class Application():
             return
 
         try:
-            opened_project = project_application.ProjectOpenService.open_path(
-                target.path,
-                self._build_project_hydration_defaults(),
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', cone_unit_fault.ConeUnitFaultWarning)  # shown as a dialog below
+                opened_project = project_application.ProjectOpenService.open_path(
+                    target.path,
+                    self._build_project_hydration_defaults(),
+                )
         except project_application.ProjectPersistenceError as error:
             tk.messagebox.showerror('Open error', str(error))
             return
@@ -13782,6 +13848,9 @@ class Application():
         self._apply_open_project_canvas_scale()
         self._finalize_open_project(open_transfer, target.path)
         self._warn_unsupported_project_settings(target.path)
+        faulty = cone_unit_fault.faulty_in_lines(self._line_to_struc)
+        if faulty:
+            tk.messagebox.showwarning('Saved with a unit fault', cone_unit_fault.message(faulty))
 
     def _warn_unsupported_project_settings(self, path):
         if solver_feedback.BETA_SUPPORTED:
