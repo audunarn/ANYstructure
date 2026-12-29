@@ -80,3 +80,182 @@ def test_a_small_cylinder_in_the_main_window_has_the_stresses_of_its_moments(app
     assert cylinder.smsd == pytest.approx(-15e3 / (math.pi * 0.075 ** 2 * 0.002), rel=0.02)
     assert cylinder.tTsd == pytest.approx(7.5e3 / (2 * math.pi * 0.075 ** 2 * 0.002), rel=1e-6)
     assert cylinder.get_utilization_factors()['Unstiffened shell'] > 1  # 424 MPa bending
+
+
+# -- 2. the loads of a cone saved with the unit fault are asked about until the choice, whatever is edited ------------
+LOADS = ('smsd', 'tTsd', 'Msd', 'M2sd', 'Tsd')
+
+
+def _select(app, line):
+    """As a click on the line."""
+    app._active_line, app._line_is_active = line, True
+    if line in app._line_to_struc:
+        app.set_selected_variables(line)
+        app.cylinder_gui_mods()
+    app.update_frame()
+
+
+def _old_cone_in_the_fields(app, kind, tmp_path, monkeypatch, bare='line4'):
+    """An old file with a cone on line3 is opened and the line selected, then a line without a structure."""
+    cones._open(app, cones._old_file(app, kind, tmp_path, monkeypatch))
+    app._line_to_struc.pop(bare)
+    _select(app, 'line3')
+    _select(app, bare)
+
+
+def _fields(app):
+    return {name: getattr(app, '_new_shell_' + name).get() for name in LOADS}
+
+
+EDITS = {'nothing': {}, 'torque': {'Tsd': 170000}, 'stress': {'smsd': -3.0}, 'radius': {'cone_r1': 1800},
+         'thickness': {'thk': 25}, 'most': {'cone_r1': 1800, 'Msd': 12, 'M2sd': 3, 'Tsd': 7, 'tTsd': 1.5}}
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('edit', EDITS)
+def test_an_old_cone_in_the_fields_is_asked_about_after_any_edit(application, edit, tmp_path, monkeypatch):
+    tk, app = application
+    _old_cone_in_the_fields(app, FORCE, tmp_path, monkeypatch)
+    for mode in (FORCE, STRESS):
+        for choice in (None, 'forces', 'stresses'):
+            app._line_to_struc.pop('line4', None)
+            _select(app, 'line3')
+            _select(app, 'line4')
+            old = _fields(app)
+            for name, value in EDITS[edit].items():
+                getattr(app, '_new_shell_' + name).set(value)
+            app._new_shell_stress_or_force.set(mode)
+            edited, questions = _fields(app), cones._answer(tk, app, monkeypatch, choice)
+            app.new_structure()
+            assert len(questions) == 1 and 'line3' in questions[0], (mode, choice)
+            if choice is None:
+                assert 'line4' not in app._line_to_struc and _fields(app) == edited
+                app.new_structure()
+                assert len(questions) == 2
+                continue
+            # the side that is not right differs by a factor 1000; what was typed stays
+            wanted = dict(old, **({'smsd': old['smsd'] * 1000, 'tTsd': old['tTsd'] * 1000} if choice == 'forces' else
+                                  {name: old[name] / 1000 for name in ('Msd', 'M2sd', 'Tsd')}))
+            wanted.update({name: value for name, value in EDITS[edit].items() if name in LOADS})
+            stored = app._line_to_struc['line4'][5].get_main_properties()
+            if mode == STRESS:
+                got = [abs(stored['smsd'][0]) / 1e6, stored['tTsd'][0] / 1e6]
+                assert got == pytest.approx([abs(wanted['smsd']), wanted['tTsd']], rel=1e-9)
+            else:
+                got = [stored['cone ' + name][0] for name in ('M1sd', 'M2sd', 'Tsd')]
+                assert got == pytest.approx([wanted['Msd'], wanted['M2sd'], wanted['Tsd']], rel=1e-9)
+            assert cones._consistent(app._line_to_struc['line4'][5])
+            app.new_structure()
+            assert len(questions) == 1
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('domain', ['Unstiffened shell (Force input)', 'Unstiffened panel (Stress input)'])
+def test_the_loads_of_an_old_cone_are_asked_about_in_another_shell_domain(application, domain, tmp_path, monkeypatch):
+    tk, app = application
+    _old_cone_in_the_fields(app, FORCE, tmp_path, monkeypatch)
+    app._new_calculation_domain.set(domain)
+    app.calculation_domain_selected(event=object())
+    questions = cones._answer(tk, app, monkeypatch, None)
+    app.new_structure()
+    assert len(questions) == 1 and 'line4' not in app._line_to_struc
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('by', ['click', 'arrow key'])
+@pytest.mark.parametrize('sound', ['cone', 'cylinder'])
+def test_a_sound_line_in_the_fields_ends_the_questions(application, sound, by, tmp_path, monkeypatch):
+    tk, app = application
+    cones._open(app, cones._old_file(app, FORCE, tmp_path, monkeypatch))
+    app._line_to_struc.pop('line4')
+    if sound == 'cone':
+        cones._make(app, FORCE, line='line1', Msd=70, M2sd=10, Tsd=5)
+    else:
+        app._active_line, app._line_is_active = 'line1', True
+        app._new_calculation_domain.set('Unstiffened shell (Force input)')
+        app._new_shell_stress_or_force.set(FORCE)
+        for name, value in (('radius', 3000), ('thk', 30), ('Nsd', 500), ('Msd', 70), ('Tsd', 5), ('Qsd', 50)):
+            getattr(app, '_new_shell_' + name).set(value)
+        app.new_structure()
+    _select(app, 'line3')
+    if by == 'click':
+        _select(app, 'line1')
+    else:
+        app._active_line = 'line1'
+        app.update_frame()
+    assert _fields(app)['Msd'] == pytest.approx(70, rel=1e-4) and _fields(app)['Tsd'] == pytest.approx(5, rel=1e-4)
+    assert _fields(app)['M2sd'] == (10 if sound == 'cone' else 0)
+    _select(app, 'line4')
+    app._new_calculation_domain.set(cones.CONE)
+    app.calculation_domain_selected(event=object())
+    app.new_structure()  # a question would be an error here
+    assert cones._consistent(app._line_to_struc['line4'][5])
+
+
+@pytest.mark.gui
+def test_a_newly_typed_cone_is_never_taken_for_an_old_one(application):
+    tk, app = application
+    app._line_to_struc.pop('line4')
+    te = 30 * math.cos(math.atan(1000 / 3000))
+    stress = 1000 * 1e3 / (math.pi * 2000 ** 2 * te)  # by chance 1000 times less than M = 1000 kNm gives
+    cones._make(app, FORCE, line='line4', Msd=1000, M2sd=0, Tsd=0, smsd=stress, tTsd=0)
+    assert app._line_to_struc['line4'][5].get_main_properties()['cone M1sd'][0] == 1000
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('simplified', [False, True], ids=['modelling', 'single-calculation'])
+def test_opening_another_project_takes_the_faulty_loads_out_of_the_fields(application, simplified, tmp_path,
+                                                                         monkeypatch):
+    tk, app = application
+    _old_cone_in_the_fields(app, FORCE, tmp_path, monkeypatch)
+    old = _fields(app)
+    app._simplified_calculation_mode = simplified
+    app.open_example()
+    assert not {name for name, value in _fields(app).items() if value == old[name] != 0}
+    app._simplified_calculation_mode = False
+    app._line_to_struc.pop('line4')
+    _select(app, 'line4')
+    app._new_calculation_domain.set(cones.CONE)
+    app.new_structure()
+    assert 'line4' in app._line_to_struc
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('choice', ['forces', None], ids=['forces', 'cancel'])
+def test_the_single_calculation_asks_about_an_old_cone(application, choice, tmp_path, monkeypatch):
+    tk, app = application
+    path = cones._old_file(app, FORCE, tmp_path, monkeypatch)
+    app._simplified_calculation_mode = True
+    app._single_line_name = app._active_line = 'line3'
+    cones._open(app, path)  # a question would be an error here
+    app._single_line_name = app._active_line = 'line3'
+    app._line_is_active = True
+    old = cones._pair(app._line_to_struc['line3'][5])
+    app.set_selected_variables('line3')
+    app._new_shell_Tsd.set(60)
+    app._new_shell_stress_or_force.set(STRESS)
+    app._line_is_active = False  # the mode selects its line by itself
+    questions = cones._answer(tk, app, monkeypatch, choice)
+    app.new_structure()
+    assert len(questions) == 1
+    new = cones._pair(app._line_to_struc['line3'][5])
+    if choice is None:
+        assert new == old
+    else:
+        assert cones._resultant(new) == pytest.approx(cones._resultant(cones._expected(old, 'forces')), rel=1e-6)
+
+
+@pytest.mark.gui
+def test_after_return_settled_an_old_cone_the_fields_are_settled_too(application, tmp_path, monkeypatch):
+    tk, app = application
+    cones._open(app, cones._old_file(app, STRESS, tmp_path, monkeypatch, smsd=-0.01, tTsd=0.002))
+    app._simplified_calculation_mode = True
+    app._active_line, app._line_is_active = 'line3', True
+    app.set_selected_variables('line3')
+    window = r4._cylinder_window(tk, app, True)
+    r4._single_candidate(window, 40)
+    window.run_optimizaion()
+    questions = cones._answer(tk, app, monkeypatch, 'stresses')
+    window.save_and_close()
+    app.new_structure()
+    assert len(questions) == 1

@@ -1643,6 +1643,7 @@ class CreateOptimizeCylinderWindow():
             if choice == 'stresses':  # the search used the forces as saved, which are now others
                 messagebox.showinfo(title='Nothing to return', message='The line now has the forces of its stresses. '
                                     'The search used the saved forces, so nothing is installed: search again.')
+                self.app.set_selected_variables(self.app._active_line)
                 self.app.update_frame()
                 self._frame.destroy()
                 return

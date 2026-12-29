@@ -148,7 +148,7 @@ def test_zero_moments_and_cylinders_are_not_recognised_and_torsion_alone_is(appl
     assert not cone_unit_fault.cylinder_has_fault(app._line_to_struc['line3'][5])
     _old_file(app, FORCE, tmp_path, monkeypatch, Msd=0, M2sd=0)
     assert cone_unit_fault.cylinder_has_fault(app._line_to_struc['line3'][5])
-    app._line_to_struc['line3'][5] = None  # else the question comes first
+    app.open_example()  # else the question comes first
     r4._cylinder_line(app, 'Orthogonally Stiffened shell (Force input)')
     assert not cone_unit_fault.cylinder_has_fault(app._line_to_struc['line3'][5])
 

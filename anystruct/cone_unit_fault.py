@@ -49,15 +49,6 @@ def cylinder_has_fault(cylinder):
         has_fault(cylinder.get_main_properties(), cylinder.ShellObj.get_main_properties())
 
 
-def from_inputs(r1, r2, length, thk, smsd, tTsd, M1sd, M2sd, Tsd):
-    '''(main, shell) as above from input fields: geometry in mm, stresses in MPa, forces in kNm.'''
-    main = {'geometry': [9], 'smsd': [smsd * 1e6], 'tTsd': [tTsd * 1e6], 'cone M1sd': [M1sd], 'cone M2sd': [M2sd],
-            'cone Tsd': [Tsd]}
-    shell = {'cone r1': [r1 / 1000], 'cone r2': [r2 / 1000], 'plate_thk': [thk / 1000],
-             'cone alpha': [math.degrees(math.atan(abs(r2 - r1) / length)) if length else 0]}
-    return main, shell
-
-
 def chosen(main, shell, choice):
     '''The values that make the pair consistent; choice is 'forces' or 'stresses', the side that is right.'''
     converted = _from_forces(main, shell)

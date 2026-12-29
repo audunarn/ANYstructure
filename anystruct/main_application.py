@@ -1561,6 +1561,7 @@ class Application():
         self._new_shell_Qsd = tk.DoubleVar()
         self._new_shell_Q2sd = tk.DoubleVar()
         self._new_shell_psd = tk.DoubleVar()
+        self._faulty_cone = None  # (line, main, shell) properties of the cone the fields got a faulty pair from
         self._new_shell_Nsd.set(500000)
         self._new_shell_Msd.set(500000)
         self._new_shell_M2sd.set(0)
@@ -2845,6 +2846,7 @@ class Application():
         self._new_calculation_domain.set(domain)
         self._new_panel_or_shell.set('shell')
         self._new_shell_stress_or_force.set(2)
+        self._forget_faulty_cone()
         self._new_shell_thk.set(round(thickness_mm, 5))
         self._new_shell_radius.set(round(radius_mm, 5))
         self._new_shell_dist_rings.set(round(distance_between_rings_mm, 5))
@@ -3650,7 +3652,7 @@ class Application():
 
         if self._line_is_active and self._active_line in self._line_to_struc.keys():
             if sync_cylinder_inputs and event == None and self._line_to_struc[self._active_line][5] is not None \
-                    and self._cone_unit_fault() is None:  # no side of a faulty pair is made from the other unasked
+                    and self._faulty_cone is None:  # no side of a faulty pair is made from the other unasked
                 struc_obj = self._line_to_struc[self._active_line][5]
                 if struc_obj.geometry == 9:
                     cone_r1 = self._new_shell_cone_r1.get()
@@ -12195,55 +12197,33 @@ class Application():
             result.geometry,
         )
 
-    def _cone_inputs(self):
-        """(main, shell) properties of the cone as the input fields show it, as saved properties."""
-        r1, r2, length = (getattr(self, '_new_shell_cone_' + name).get() for name in ('r1', 'r2', 'length'))
-        return cone_unit_fault.from_inputs(
-            r1, r2, length, self._new_shell_thk.get(), smsd=self._new_shell_smsd.get(),
-            tTsd=self._new_shell_tTsd.get(), M1sd=self._new_shell_Msd.get(), M2sd=self._new_shell_M2sd.get(),
-            Tsd=self._new_shell_Tsd.get())
-
-    def _cone_unit_fault(self):
-        """
-        (cylinder, main, shell) of the pair saved with the unit fault that the inputs are about: that of the active
-        line, or one still standing in the input fields (cylinder None). None if there is none.
-        """
-        bundle = self._line_to_struc.get(self._active_line) if self._line_is_active else None
-        if bundle is not None and cone_unit_fault.cylinder_has_fault(bundle[5]):
-            return bundle[5], bundle[5].get_main_properties(), bundle[5].ShellObj.get_main_properties()
-        if api_helpers.geometry_id_for_domain(self._new_calculation_domain.get()) == 9:
-            try:
-                main, shell = self._cone_inputs()
-            except TclError:
-                return None
-            if cone_unit_fault.has_fault(main, shell):
-                return None, main, shell
-        return None
+    def _forget_faulty_cone(self):
+        """The loads of a faulty cone leave the fields. True if there were any."""
+        if self._faulty_cone is None:
+            return False
+        self._faulty_cone = None
+        for name in ('smsd', 'tTsd', 'Msd', 'M2sd', 'Tsd'):
+            getattr(self, '_new_shell_' + name).set(0)
+        return True
 
     def _settle_cone_unit_fault(self):
         """
-        Before loads are converted from the input fields: the user says which side of a faulty pair is right, and
-        the line and the fields that still show the old values get the consistent pair. False: cancelled.
+        Before the loads in the fields are used: if they came from a cone saved with the unit fault, whatever has been
+        edited since, the user says which side is right. Fields not typed over get the consistent pair; after that
+        they are as filled from a sound cone. False: cancelled.
         """
-        if self._is_flat_calculation_domain(self._new_calculation_domain.get()):
+        if self._faulty_cone is None or self._is_flat_calculation_domain(self._new_calculation_domain.get()):
             return True
-        fault = self._cone_unit_fault()
-        if fault is None:
-            return True
-        cylinder, main, shell = fault
-        choice = cone_unit_fault.ask(self._active_line, main, shell)
+        _, main, shell = self._faulty_cone
+        choice = cone_unit_fault.ask(*self._faulty_cone)
         if choice is None:
             return False
         for key, value in cone_unit_fault.chosen(main, shell, choice).items():
-            stress = not key.startswith('cone')
-            variable = getattr(self, '_new_shell_' + {'cone M1sd': 'Msd', 'cone M2sd': 'M2sd',
-                                                      'cone Tsd': 'Tsd'}.get(key, key))
-            scale = 1e6 if stress else 1
-            old = main[key][0] / scale
-            if math.isclose(variable.get(), old, rel_tol=1e-9, abs_tol=5e-4):  # not typed over by the user
+            name = {'cone M1sd': 'Msd', 'cone M2sd': 'M2sd', 'cone Tsd': 'Tsd'}.get(key, key)
+            variable, scale = getattr(self, '_new_shell_' + name), 1 if key.startswith('cone') else 1e6
+            if variable.get() == main[key][0] / scale:  # not typed over by the user
                 variable.set(value / scale)
-        if cylinder is not None:
-            cone_unit_fault.settle_cylinder(cylinder, choice)
+        self._faulty_cone = None
         return True
 
     def _cylinder_uf_text(self, line, usage_factor):
@@ -12484,8 +12464,8 @@ class Application():
             [5] Cylinder buckling data
         :return:
         '''
-        if self._line_is_active and self._uses_visible_structure_inputs(
-                pasted_structure, multi_return, toggle_multi, cylinder_return) and \
+        if (self._line_is_active or getattr(self, '_simplified_calculation_mode', False)) and \
+                self._uses_visible_structure_inputs(pasted_structure, multi_return, toggle_multi, cylinder_return) and \
                 not self._structure_input_is_missing() and not self._settle_cone_unit_fault():
             return  # cancelled: nothing changes
         self._prepare_new_structure_context(multi_return)
@@ -12879,6 +12859,7 @@ class Application():
 
                 cylobj = self._line_to_struc[self._active_line][5]
                 all_dicts = cylobj.get_all_properties()
+                had_faulty_loads = self._forget_faulty_cone()
 
                 # Shell data input
                 shell_dict = all_dicts['Shell']
@@ -12916,6 +12897,8 @@ class Application():
                     self._new_shell_Qsd.set(main_dict_cyl['cone Q1sd'][0])
                 if main_dict_cyl.get('cone Q2sd', [None])[0] is not None:
                     self._new_shell_Q2sd.set(main_dict_cyl['cone Q2sd'][0])
+                if cone_unit_fault.has_fault(main_dict_cyl, shell_dict):
+                    self._faulty_cone = self._active_line, main_dict_cyl, shell_dict
 
                 self._new_calculation_domain.set(api_helpers.domain_for_geometry_id(main_dict_cyl['geometry'][0]))
                 self._new_shell_mat_factor.set(main_dict_cyl['material factor'][0])
@@ -12961,6 +12944,8 @@ class Application():
                     self._new_shell_ring_frame_type.set(ring_frame_dict['stf_type'][0])
                     self._new_shell_yield.set(ring_frame_dict['mat_yield'][0] / 1e6)
                     self._new_panel_or_shell.set('shell')
+                if had_faulty_loads and self._faulty_cone is None:
+                    self._sync_selected_cylinder_force_stress_entries()  # the forces are those of this line, too
 
     def get_highest_pressure(self, line, limit_state='ULS'):
         '''
@@ -13240,6 +13225,7 @@ class Application():
         self._line_point_to_point_string = []  # This one ensures that a line is not created on top of a line
         self._accelerations_dict = {'static': 9.81, 'dyn_loaded': 0, 'dyn_ballast': 0}
         self._multiselect_lines = []
+        self._forget_faulty_cone()
 
         # Initsializing the calculation grid used for tank definition
         self._main_grid = grid.Grid(self._grid_dimensions[0], self._grid_dimensions[1])
