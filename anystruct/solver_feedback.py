@@ -372,7 +372,8 @@ def modal_child(child, owner):
     def restore(event):
         if event.widget is child:
             try:
-                owner.grab_set()
+                if not owner.tk.call('grab', 'current', '.'):  # a running search has it (input_held)
+                    owner.grab_set()
             except tk.TclError:
                 pass  # the optimiser window is closing too
 
@@ -474,54 +475,48 @@ def _is_closed(window):
         return True
 
 
-def _variables(value, depth=0):
-    """The Tk variables in a value of a window, also in lists and tuples of them."""
-    if isinstance(value, tk.Variable):
-        yield value
-    elif depth < 4 and isinstance(value, (list, tuple, dict)):
-        for item in (value.values() if isinstance(value, dict) else value):
-            yield from _variables(item, depth + 1)
-
-
-def _reader(value, error):
-    def read():
-        if error is not None:
-            raise type(error)(*error.args)
-        return value
-    return read
-
-
 @contextlib.contextmanager
-def frozen_inputs(window):
+def input_held(window):
     """
-    One snapshot of the inputs of a search, taken at its start: until the end, every Tk variable of the window and the
-    main window's material factor and method give the value they had then. Events are handled between the solves, so
-    the entries can be edited meanwhile; that is for the next run. The search writes an input it reads again with
-    set_input.
+    While a search runs, no mouse or key input reaches any window of the application: the grab and the focus are on the
+    disabled Run button, which answers to nothing. Events are handled between the solves so that a close of the window
+    ends the search; the close box does not depend on the grab. Afterwards the earlier grab and focus are back.
+    Tk's mouse wheel does not heed a grab, so its bindings, of widgets and of their classes, are taken away meanwhile.
     """
-    app = getattr(window, 'app', None)
-    found = [variable for value in list(vars(window).values()) for variable in _variables(value)]
-    found += [variable for variable in (getattr(app, name, None)
-                                        for name in ('_new_material_factor', '_new_buckling_method'))
-              if isinstance(variable, tk.Variable)]
-    frozen = list({id(variable): variable for variable in found}.values())
-    for variable in frozen:
-        try:
-            variable.get = _reader(variable.get(), None)
-        except (tk.TclError, ValueError) as error:  # an entry that holds no number: the search says so if it reads it
-            variable.get = _reader(None, error)
+    holder = getattr(window, 'run_button', None)
+    if holder is None:
+        yield
+        return
+    name, call, bindtags = str(holder), holder.tk.call, holder.bindtags()
+    grab = str(call('grab', 'current', '.'))
+    focus = str(call('focus')) or str(call('focus', '-lastfor', name))
+    widgets = ['.']
+    for path in widgets:  # grows
+        widgets.extend(holder.tk.splitlist(call('winfo', 'children', path)))
+    tags = {tag: call('bind', tag, '<MouseWheel>') for path in widgets for tag in (path, call('winfo', 'class', path))}
+    wheel = {tag: script for tag, script in tags.items() if script}
     try:
+        call('grab', 'set', name)
+        call('focus', name)
+        holder.bindtags(('input held',))  # has no bindings
+        for tag in wheel:
+            call('bind', tag, '<MouseWheel>', '')
         yield
     finally:
-        for variable in frozen:
-            del variable.get
-
-
-def set_input(variable, value):
-    """Set an input from within a search: the entry and the snapshot."""
-    variable.set(value)
-    if 'get' in vars(variable):
-        variable.get = _reader(type(variable).get(variable), None)
+        try:
+            for tag, script in wheel.items():
+                if not str(tag).startswith('.') or call('winfo', 'exists', tag):
+                    call('bind', tag, '<MouseWheel>', script)
+            if call('winfo', 'exists', name):
+                holder.bindtags(bindtags)
+                call('grab', 'release', name)
+            # What the search opened keeps the grab and the focus if it took them.
+            if str(call('focus')) in ('', name) and call('winfo', 'exists', focus):
+                call('focus', focus)
+            if not str(call('grab', 'current', '.')) and call('winfo', 'exists', grab):
+                call('grab', 'set', grab)
+        except tk.TclError:
+            pass  # the application was closed
 
 
 def cancel_callbacks_on_close(frame):
@@ -601,8 +596,9 @@ def accepts_present_choice(app, accepted, searched_with, parent):
 
 def one_search(method):
     """
-    For the searches of the optimiser windows. While one runs, its inputs are those of its start (frozen_inputs), the
-    Run, study, Return and section file buttons are disabled and a second search or a Return is refused (window._searching); a search that stops with an error leaves no result.
+    For the searches of the optimiser windows. While one runs, no window takes input (input_held), the buttons are
+    disabled and a second search or a Return is refused (window._searching); a search that stops with an error leaves
+    no result.
     However it ends, the Run button gets back its text and state, and after an error also its colours.
     """
     @functools.wraps(method)
@@ -617,36 +613,36 @@ def one_search(method):
         look = {} if run_button is None else {name: run_button.cget(name) for name in ('text', 'relief', 'bg', 'fg')}
         window._searching = True
         failed = False
-        try:
-            for button in buttons:
-                button.config(state='disabled')
-            with frozen_inputs(window):
-                return method(window, *args, **kwargs)
-        except BaseException as error:
-            if isinstance(error, WindowClosed) or (isinstance(error, Exception) and _is_closed(window)):
-                return None  # stopped by closing the window; the error is that of its widgets being gone
-            failed = True
-            if hasattr(window, '_opt_results'):
-                window._opt_results = type(window._opt_results)()
-                window._opt_runned = False  # nothing to draw
-            if hasattr(window, '_geo_results'):
-                window._geo_results = None
-            raise
-        finally:
+        with input_held(window):
             try:
-                frame = getattr(window, '_frame', None)
-                if frame is not None:
-                    frame.update()  # clicks made during the search meet buttons that are still disabled
-                for button, state in zip(buttons, states):
-                    button.config(state=state)
-                if failed and hasattr(window, '_opt_actual_running_time'):
-                    window._opt_actual_running_time.config(text='The run failed.')
-                if look:
-                    run_button.config(**(look if failed else {name: look[name] for name in ('text', 'relief')}))
-            except tk.TclError:
-                pass  # the window was closed
+                for button in buttons:
+                    button.config(state='disabled')
+                return method(window, *args, **kwargs)
+            except BaseException as error:
+                if isinstance(error, WindowClosed) or (isinstance(error, Exception) and _is_closed(window)):
+                    return None  # stopped by closing the window; the error is that of its widgets being gone
+                failed = True
+                if hasattr(window, '_opt_results'):
+                    window._opt_results = type(window._opt_results)()
+                    window._opt_runned = False  # nothing to draw
+                if hasattr(window, '_geo_results'):
+                    window._geo_results = None
+                raise
             finally:
-                window._searching = False
+                try:
+                    frame = getattr(window, '_frame', None)
+                    if frame is not None:
+                        frame.update()  # input given during the search goes nowhere
+                    for button, state in zip(buttons, states):
+                        button.config(state=state)
+                    if failed and hasattr(window, '_opt_actual_running_time'):
+                        window._opt_actual_running_time.config(text='The run failed.')
+                    if look:
+                        run_button.config(**(look if failed else {name: look[name] for name in ('text', 'relief')}))
+                except tk.TclError:
+                    pass  # the window was closed
+                finally:
+                    window._searching = False
     return run
 
 

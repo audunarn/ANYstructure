@@ -15,36 +15,45 @@ from tests import test_review_r4_20261228 as r4
 application = r4.application
 
 
-# -- 1. a run takes one snapshot of its inputs: edits and selection during it change nothing --------------------------
-def _variables(value, depth=0):
-    import tkinter as tk
-    if isinstance(value, tk.Variable):
-        yield value
-    elif depth < 4 and isinstance(value, (list, tuple, dict)):
-        for item in (value.values() if isinstance(value, dict) else value):
-            yield from _variables(item, depth + 1)
+# -- 1. during a run no window takes input; all windows work after it ------------------------------------------------
+def _user(app, window, other):
+    """
+    What a user can do while the application handles events: clicks, keys, shortcuts and the wheel on the visible
+    windows, as Tk events. Returns what the user sees and what is stored.
+    """
+    canvas, point = app._main_canvas, app.get_point_canvas_coord
+    middle = [round((a + b) / 2) for a, b in zip(*(point(f'point{number}') for number in app._line_dict['line1']))]
+    canvas.winfo_pointerx = lambda: canvas.winfo_rootx() + middle[0]  # button_1_click asks for the pointer itself
+    canvas.winfo_pointery = lambda: canvas.winfo_rooty() + middle[1]
+
+    def click(widget, x=5, y=5):
+        widget.event_generate('<Enter>', x=x, y=y)
+        widget.event_generate('<Button-1>', x=x, y=y)
+        widget.event_generate('<ButtonRelease-1>', x=x, y=y)
+        app._parent.update()
+
+    click(canvas, *middle)
+    canvas.event_generate('<MouseWheel>', delta=120, x=5, y=5)
+    for entry in (_first_entry(window._frame), _first_entry(other._frame), app._ent_mat_factor):
+        click(entry)
+        entry.event_generate('<Key-7>')
+    app._parent.event_generate('<Control-a>')
+    app._parent.event_generate('<Control-s>')  # adds the structure of the line with the factor typed
+    app._parent.update()
+    return _seen(app, window, other)
 
 
-def _change_everything(window, app):
-    """As a user can during a solve: every entry of the window, the main selectors and the line selection."""
+def _first_entry(widget):
     import tkinter as tk
-    found = [var for value in vars(window).values() for var in _variables(value)]
-    for var in found + [app._new_material_factor, app._new_buckling_method]:
-        try:
-            if isinstance(var, tk.BooleanVar):
-                var.set(not var.get())
-            elif isinstance(var, tk.StringVar):
-                var.set('changed')
-            else:
-                var.set(var.get() + 1)
-        except tk.TclError:
-            pass
-    lines = getattr(window, '_active_lines', None)
-    if lines:
-        del lines[0]
-    if getattr(window, '_active_points', None):
-        window._active_points = ['point2', 'point3', 'point7', 'point6']
-    app._active_line = 'line1'
+    for child in widget.winfo_children():
+        if isinstance(child, tk.Entry) and str(child.cget('state')) == 'normal' and child.winfo_viewable():
+            return child
+
+
+def _seen(app, window, other):
+    return dict(window=_first_entry(window._frame).get(), other=_first_entry(other._frame).get(),
+                factor=app._ent_mat_factor.get(), line=app._active_line, messages=len(app.messages),
+                scale=app._canvas_scale, stored=repr(r4._model(app)))
 
 
 def _window(tk, app, kind, monkeypatch, tmp_path):
@@ -85,41 +94,63 @@ RUNS = ['single-run', 'single-cost', 'single-weld', 'cylinder-run', 'cylinder-co
         'multiple-run', 'multiple-harmonised', 'span-run']
 
 
-def _record(tk, app, kind, change, monkeypatch, tmp_path):
+def _record(tk, app, kind, busy, monkeypatch, tmp_path):
+    """The solver calls and the stored results of a run, and what is seen before, during (if busy) and after it."""
     window, start = _window(tk, app, kind, monkeypatch, tmp_path)
     window._show_cost_study_report = window._show_weight_weld_study_results = lambda *args: None
-    calls, original = [], op.run_optmizataion
+    other = r4._multiple(tk, app, ['line3'], r4.PRESCRIPTIVE, True, False)
+    app._parent.update()
+    window._frame.grab_set()
+    _first_entry(window._frame).focus_force()
+    app._parent.update()
+    calls, seen, original = [], [_seen(app, window, other)], op.run_optmizataion
 
     def solve(*args, **kwargs):
         calls.append(repr(solver_feedback._plain([args, kwargs])))
-        if len(calls) == 1 and change:
-            window._frame.after(0, lambda: _change_everything(window, app))
+        if busy:
+            seen.append(_user(app, window, other))
         return original(*args, **kwargs)
 
+    held = str(app._parent.grab_current()), str(app._parent.focus_get())
     monkeypatch.setattr(op, 'run_optmizataion', solve)
     start()
     monkeypatch.setattr(op, 'run_optmizataion', original)
+    app._parent.update()
+    assert (str(app._parent.grab_current()), str(app._parent.focus_get())) == held
     results = getattr(window, '_opt_results', None) or {}
     stored = [getattr(window, '_made_for', None), getattr(window, '_searched_with', None),
               getattr(results[0], 'run_record', None) if isinstance(results, (list, tuple)) else sorted(results)]
-    window._frame.destroy()
-    return calls, repr(solver_feedback._plain(stored))
+    stored = repr(solver_feedback._plain(stored))
+    seen.append(_seen(app, window, other))
+    return window, other, calls, stored, seen
 
 
 @pytest.mark.gui
 @pytest.mark.parametrize('kind', RUNS)
-def test_edits_and_selection_during_a_run_change_nothing(application, kind, monkeypatch, tmp_path):
+def test_no_input_gets_through_during_a_run_and_all_does_after_it(application, kind, monkeypatch, tmp_path):
     tk, app = application
+    app._parent.geometry('1400x900+0+0')
+    app._parent.deiconify()
+    app._tabControl.select(app._tab_prop)
+    app._parent.update()
     selected = app._new_material_factor.get(), app._new_buckling_method.get(), app._active_line
     if kind.startswith(('single', 'cylinder')):  # the windows take these from the main window
         app._new_buckling_method.set(r4.PRESCRIPTIVE)
     if kind.startswith('cylinder'):
         r4._cylinder_line(app, of1.DOMAIN)
-    wanted = _record(tk, app, kind, False, monkeypatch, tmp_path)
+    window, other, *wanted, _ = _record(tk, app, kind, False, monkeypatch, tmp_path)
+    window._frame.destroy()
+    other._frame.destroy()
     app._new_material_factor.set(selected[0])
-    got = _record(tk, app, kind, True, monkeypatch, tmp_path)
-    assert len(wanted[0]) >= 1
+    window, other, *got, seen = _record(tk, app, kind, True, monkeypatch, tmp_path)
+    assert len(got[0]) >= 1 and len(seen) == len(got[0]) + 2
+    assert all(item == seen[0] for item in seen)
     assert got == wanted
+    window._frame.grab_release()  # which the window itself has
+    app._parent.update()
+    after = _user(app, window, other)
+    # The factor typed is in what is stored; its entry shows the line again after that.
+    assert not [name for name in after if name != 'factor' and after[name] == seen[0][name]]
 
 
 # -- 2. heavy ring frames are counted with their own pitch ------------------------------------------------------------

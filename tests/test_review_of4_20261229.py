@@ -259,3 +259,78 @@ def test_after_return_settled_an_old_cone_the_fields_are_settled_too(application
     window.save_and_close()
     app.new_structure()
     assert len(questions) == 1
+
+
+# -- 3. a run holds the input (what gets through: test_review_of3_20261228); windows closed meanwhile -----------------
+def _close_box(widget):
+    """As the window manager closes a window; a grab does not stop it."""
+    script = widget.tk.call('wm', 'protocol', widget, 'WM_DELETE_WINDOW')
+    widget.tk.eval(script) if script else widget.destroy()
+
+
+def _run_and_close(tk, app, monkeypatch, close):
+    """A cost study of the single window; close() is called during its first solve. Returns (window, solves)."""
+    app._parent.deiconify()
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    window._frame.update()
+    window._frame.grab_set()
+    solves, original = [], op.run_optmizataion
+
+    def solve(*args, **kwargs):
+        solves.append(1)
+        if len(solves) == 1:
+            window._frame.after(0, close)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(op, 'run_optmizataion', solve)
+    monkeypatch.setattr(tk.messagebox, 'askyesno', lambda *args, **kwargs: True)
+    window._new_weld_study_delta.set(0.5)
+    window._show_weight_weld_study_results = lambda rows: None
+    del app.messages[:]
+    window.run_weight_weld_study()  # three solves
+    return window, solves
+
+
+@pytest.mark.gui
+def test_the_main_window_can_be_closed_during_a_run(application, monkeypatch):
+    tk, app = application
+    saved = []
+    monkeypatch.setattr(tk.messagebox, 'showwarning', lambda *args, **kwargs: 'no')
+    monkeypatch.setattr(app, 'save_no_dialogue', lambda **kwargs: saved.append(1))
+    errors = []
+    monkeypatch.setattr(app._parent, 'report_callback_exception', lambda *args: errors.append(args))
+    _, solves = _run_and_close(tk, app, monkeypatch, lambda: _close_box(app._parent))
+    app._parent.destroy = lambda: None  # done, for the fixture
+    assert solves == [1] and saved == [1] and not app.messages and not errors
+    with pytest.raises(tk.TclError):
+        app._parent.winfo_exists()
+
+
+@pytest.mark.gui
+def test_the_main_window_that_is_not_closed_after_all_goes_on(application, monkeypatch):
+    tk, app = application
+    monkeypatch.setattr(tk.messagebox, 'showwarning', lambda *args, **kwargs: 'cancel')
+    monkeypatch.setattr(app, 'save_no_dialogue', lambda **kwargs: None)
+    window, solves = _run_and_close(tk, app, monkeypatch, lambda: _close_box(app._parent))
+    assert len(solves) == 3 and not app.messages
+    assert app._parent.grab_current() == window._frame and window.run_button.cget('state') == 'normal'
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize('closed', ['window', 'its child'])
+def test_another_optimiser_window_can_be_closed_during_a_run(application, closed, monkeypatch):
+    tk, app = application
+    other = r4._single_window(tk, app, 'line4', r4.PRESCRIPTIVE, True)
+    other.open_cost_study_window()
+    (child,) = [item for item in other._frame.winfo_children() if isinstance(item, tk.Toplevel)]
+    grabs = []
+
+    def close():
+        _close_box(other._frame if closed == 'window' else child)
+        grabs.append(app._parent.grab_current())
+
+    window, solves = _run_and_close(tk, app, monkeypatch, close)
+    assert len(solves) == 3 and not app.messages and not child.winfo_exists()
+    assert grabs == [window.run_button]  # the run kept the input
+    assert app._parent.grab_current() == window._frame and window.run_button.bindtags()[1] == 'Button'

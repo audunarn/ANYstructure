@@ -809,14 +809,6 @@ class CreateOptimizeMultipleWindow():
             self._ent_minfunc.place(x=start_x + dx * 15, y=start_y + 1 * dy)
 
     def get_pressure_input(self, line):
-        '''The pressures of a line; during a run those read at its start.'''
-        if not getattr(self, '_searching', False):
-            return self._read_pressure_input(line)
-        if line not in self._run_pressures:
-            self._run_pressures[line] = self._read_pressure_input(line)
-        return self._run_pressures[line]
-
-    def _read_pressure_input(self, line):
         if __name__ == '__main__':
             lateral_press = self._normal_pressure / 1000  # kPa to MPa
             fat_press = self._fatigue_pressure
@@ -883,11 +875,7 @@ class CreateOptimizeMultipleWindow():
         found_files = self._filez
         selected_mat_fac = self._get_selected_material_factor()
 
-        lines = list(self._active_lines)  # of the start: the selection can change during the run
-        self._run_pressures = {}
-        jobs = {}  # line: the arguments of its search, all read before the first one runs
-
-        for line in lines:
+        for line in self._active_lines:
             init_obj = copy.deepcopy(self._line_structure(line))  # the model changes only when accepted
             if getattr(self, 'app', None) is not None:
                 self._made_for[line] = solver_feedback.line_state(self.app, line)
@@ -917,21 +905,28 @@ class CreateOptimizeMultipleWindow():
             else:
                 predefined_stiffener_iter = None
 
-            jobs[line] = dict(
-                initial_structure_obj=init_obj, min_var=self.get_lower_bounds(init_obj),
-                max_var=self.get_upper_bounds(init_obj), lateral_pressure=lateral_press, deltas=self.get_deltas(),
-                algorithm=self._new_algorithm.get(), trials=self._new_algorithm_random_trials.get(),
-                side=init_obj.Plate.get_side(), const_chk=contraints, pso_options=self.pso_parameters,
-                fatigue_obj=fat_obj, fat_press_ext_int=fat_press, slamming_press=slamming_pressure,
-                predefined_stiffener_iter=predefined_stiffener_iter, processes=self._new_processes.get(),
-                min_max_span=max_min_span, use_weight_filter=False, fdwn=self._new_fdwn.get(),
-                fup=self._new_fup.get(), ml_algo=self._get_selected_ml_algo(), material_factor=selected_mat_fac,
-                weld_bias=self._get_weld_bias_for_optimization(),
-                builtup_stiffener=self._new_include_builtup_weld.get(),
-                weld_metric=self._get_weld_metric_for_optimization())
-
-        for line, job in jobs.items():
-            self._opt_results[line] = list(solver_feedback.solve_unless_closed(self, op.run_optmizataion, **job))
+            self._opt_results[line] = list(solver_feedback.solve_unless_closed(
+                self, op.run_optmizataion,
+                init_obj, self.get_lower_bounds(init_obj),
+                                                               self.get_upper_bounds(init_obj),
+                                                               lateral_press, self.get_deltas(),
+                                                               algorithm=self._new_algorithm.get(),
+                                                               trials=self._new_algorithm_random_trials.get(),
+                                                               side=init_obj.Plate.get_side(),
+                                                               const_chk=contraints,
+                                                               pso_options=self.pso_parameters,
+                                                               fatigue_obj=fat_obj,
+                                                               fat_press_ext_int=fat_press,
+                                                               slamming_press=slamming_pressure,
+                                                               predefined_stiffener_iter=predefined_stiffener_iter,
+                                                               processes=self._new_processes.get(),
+                                                               min_max_span=max_min_span, use_weight_filter=False,
+                                                               fdwn=self._new_fdwn.get(), fup=self._new_fup.get(),
+                                                               ml_algo=self._get_selected_ml_algo(),
+                                                               material_factor=selected_mat_fac,
+                                                               weld_bias=self._get_weld_bias_for_optimization(),
+                                                               builtup_stiffener=self._new_include_builtup_weld.get(),
+                                                               weld_metric=self._get_weld_metric_for_optimization()))
             self._harmonizer_data[line] = {}
             counter += 1
             self.progress_count.set(counter)
@@ -1319,7 +1314,7 @@ class CreateOptimizeMultipleWindow():
         Return a numpy array of the deltas.
         :return:
         '''
-        return np.array([float(self._new_delta_spacing.get()) / 1000, float(self._new_delta_pl_thk.get()) / 1000,
+        return np.array([float(self._ent_delta_spacing.get()) / 1000, float(self._new_delta_pl_thk.get()) / 1000,
                          float(self._new_delta_web_h.get()) / 1000, float(self._new_delta_web_thk.get()) / 1000,
                          float(self._new_delta_fl_w.get()) / 1000, float(self._new_delta_fl_thk.get()) / 1000])
 

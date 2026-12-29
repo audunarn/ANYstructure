@@ -787,7 +787,7 @@ class CreateOptimizeCylinderWindow():
             and op.is_cone_pressure_hoop_stress(cylinder)
         self._initial_cylinder_obj.psd = self._new_design_pressure.get()
         if follows_pressure:
-            solver_feedback.set_input(self._new_shsd, op.cone_pressure_hoop_stress(cylinder))
+            self._new_shsd.set(op.cone_pressure_hoop_stress(cylinder))
         self._initial_cylinder_obj.shsd = self._new_shsd.get()
 
     def _run_optimizer_with_weld_bias(self, weld_bias, cost_factors=None):
@@ -1290,7 +1290,7 @@ class CreateOptimizeCylinderWindow():
 
         try:
             for idx, weld_bias in enumerate(bias_values, start=1):
-                solver_feedback.set_input(self._new_weld_bias, weld_bias)
+                self._new_weld_bias.set(weld_bias)
                 self._opt_actual_running_time.config(
                     text='Weight/weld study: ' + str(idx) + '/' + str(len(bias_values))
                          + ' | bias ' + str(round(weld_bias, 2))
@@ -1313,7 +1313,7 @@ class CreateOptimizeCylinderWindow():
             self._show_weight_weld_study_results(rows)
             self._opt_actual_running_time.config(text='Weight/weld study finished')
         finally:
-            solver_feedback.set_input(self._new_weld_bias, original_bias)
+            self._new_weld_bias.set(original_bias)
             self.weight_weld_study_button.config(state=tk.NORMAL)
             self.run_button.config(state=tk.NORMAL)
             self._opt_actual_running_time.update()

@@ -1878,7 +1878,7 @@ class CreateOptimizeWindow():
 
         try:
             for idx, weld_bias in enumerate(bias_values, start=1):
-                solver_feedback.set_input(self._new_weld_bias, weld_bias)
+                self._new_weld_bias.set(weld_bias)
                 self._opt_actual_running_time.config(
                     text='Weight/weld study: ' + str(idx) + '/' + str(len(bias_values))
                          + ' | bias ' + str(round(weld_bias, 2))
@@ -1901,7 +1901,7 @@ class CreateOptimizeWindow():
             self._show_weight_weld_study_results(rows)
             self._opt_actual_running_time.config(text='Weight/weld study finished')
         finally:
-            solver_feedback.set_input(self._new_weld_bias, original_bias)
+            self._new_weld_bias.set(original_bias)
             self.weight_weld_study_button.config(state=tk.NORMAL)
             self.run_button.config(state=tk.NORMAL)
             self._opt_actual_running_time.update()
