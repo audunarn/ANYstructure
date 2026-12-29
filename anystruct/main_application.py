@@ -1,5 +1,6 @@
 import math
 import os  # -*- coding: utf-8 -*-
+import warnings
 import weakref
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
@@ -33,6 +34,7 @@ try:
     import anystruct.optimize as op
     from anystruct.semianalytical_design import design_usage_factors, design_usage_note
     from anystruct import solver_feedback
+    from anystruct import cone_unit_fault
     import anystruct.optimize_window as opw
     import anystruct.optimize_cylinder as opc
     import anystruct.optimize_multiple_window as opwmult
@@ -74,6 +76,7 @@ except ModuleNotFoundError:
     import ANYstructure.anystruct.optimize as op
     from ANYstructure.anystruct.semianalytical_design import design_usage_factors, design_usage_note
     from ANYstructure.anystruct import solver_feedback
+    from ANYstructure.anystruct import cone_unit_fault
     import ANYstructure.anystruct.optimize_window as opw
     import ANYstructure.anystruct.optimize_cylinder as opc
     import ANYstructure.anystruct.optimize_multiple_window as opwmult
@@ -3148,7 +3151,7 @@ class Application():
             return
         if not self._line_is_active:
             return
-        if self._structure_input_is_missing():
+        if self._structure_input_is_missing() or not self._settle_cone_unit_fault():
             return
 
         resolved = self._resolve_new_structure_properties()
@@ -3646,7 +3649,8 @@ class Application():
                                            shell=True, long_stf=True, ring_stf=True, ring_frame=True)
 
         if self._line_is_active and self._active_line in self._line_to_struc.keys():
-            if sync_cylinder_inputs and event == None and self._line_to_struc[self._active_line][5] is not None:
+            if sync_cylinder_inputs and event == None and self._line_to_struc[self._active_line][5] is not None \
+                    and self._cone_unit_fault() is None:  # no side of a faulty pair is made from the other unasked
                 struc_obj = self._line_to_struc[self._active_line][5]
                 if struc_obj.geometry == 9:
                     cone_r1 = self._new_shell_cone_r1.get()
@@ -7832,7 +7836,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
                                                   text=this_text)
@@ -7851,7 +7855,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
             else:
                 semi_analytical = state.get('SemiAnalytical', {}).get(line, {})
                 semi_analytical_valid = state.get('SemiAnalytical valid', {}).get(line, {})
@@ -7882,7 +7886,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
             else:
                 numeric = state.get('ML buckling numeric', {}).get(line, {})
                 numeric_valid = state.get('ML buckling numeric valid', {}).get(line, {})
@@ -8002,7 +8006,7 @@ class Application():
                 results = state.get('cylinder', {}).get(line, self._line_to_struc[line][5].get_utilization_factors())
                 cyl_uf = self._cylinder_buckling_uf(results)
                 color = utilization_color(cyl_uf)
-                this_text = str(round(cyl_uf, 3))
+                this_text = self._cylinder_uf_text(line, cyl_uf)
                 if self._new_label_color_coding.get():
                     self._main_canvas.create_text(coord1[0] + vector[0] / 2 + 5, coord1[1] + vector[1] / 2 - 10,
                                                   text=this_text)
@@ -8732,6 +8736,9 @@ class Application():
                                                 fill=self._color_text)
                 y_location = 3
                 results = cyl_obj.get_utilization_factors()
+                if cone_unit_fault.cylinder_has_fault(cyl_obj):
+                    self._result_canvas.create_text([x, dy * 2], text=cone_unit_fault.NOTE,
+                                                    font=self._text_size['Text 10 bold'], anchor='nw', fill='red')
 
                 for key, value in results.items():
                     if key in ['Weight', 'Need to check column buckling', 'Column stability UF',
@@ -12188,6 +12195,61 @@ class Application():
             result.geometry,
         )
 
+    def _cone_inputs(self):
+        """(main, shell) properties of the cone as the input fields show it, as saved properties."""
+        r1, r2, length = (getattr(self, '_new_shell_cone_' + name).get() for name in ('r1', 'r2', 'length'))
+        return cone_unit_fault.from_inputs(
+            r1, r2, length, self._new_shell_thk.get(), smsd=self._new_shell_smsd.get(),
+            tTsd=self._new_shell_tTsd.get(), M1sd=self._new_shell_Msd.get(), M2sd=self._new_shell_M2sd.get(),
+            Tsd=self._new_shell_Tsd.get())
+
+    def _cone_unit_fault(self):
+        """
+        (cylinder, main, shell) of the pair saved with the unit fault that the inputs are about: that of the active
+        line, or one still standing in the input fields (cylinder None). None if there is none.
+        """
+        bundle = self._line_to_struc.get(self._active_line) if self._line_is_active else None
+        if bundle is not None and cone_unit_fault.cylinder_has_fault(bundle[5]):
+            return bundle[5], bundle[5].get_main_properties(), bundle[5].ShellObj.get_main_properties()
+        if api_helpers.geometry_id_for_domain(self._new_calculation_domain.get()) == 9:
+            try:
+                main, shell = self._cone_inputs()
+            except TclError:
+                return None
+            if cone_unit_fault.has_fault(main, shell):
+                return None, main, shell
+        return None
+
+    def _settle_cone_unit_fault(self):
+        """
+        Before loads are converted from the input fields: the user says which side of a faulty pair is right, and
+        the line and the fields that still show the old values get the consistent pair. False: cancelled.
+        """
+        if self._is_flat_calculation_domain(self._new_calculation_domain.get()):
+            return True
+        fault = self._cone_unit_fault()
+        if fault is None:
+            return True
+        cylinder, main, shell = fault
+        choice = cone_unit_fault.ask(self._active_line, main, shell)
+        if choice is None:
+            return False
+        for key, value in cone_unit_fault.chosen(main, shell, choice).items():
+            stress = not key.startswith('cone')
+            variable = getattr(self, '_new_shell_' + {'cone M1sd': 'Msd', 'cone M2sd': 'M2sd',
+                                                      'cone Tsd': 'Tsd'}.get(key, key))
+            scale = 1e6 if stress else 1
+            old = main[key][0] / scale
+            if math.isclose(variable.get(), old, rel_tol=1e-9, abs_tol=5e-4):  # not typed over by the user
+                variable.set(value / scale)
+        if cylinder is not None:
+            cone_unit_fault.settle_cylinder(cylinder, choice)
+        return True
+
+    def _cylinder_uf_text(self, line, usage_factor):
+        note = '\n' + cone_unit_fault.NOTE if cone_unit_fault.cylinder_has_fault(self._line_to_struc[line][5]) else ''
+        return str(round(usage_factor, 3)) + note
+
     def _structure_input_is_missing(self):
         if not self._is_flat_calculation_domain(self._new_calculation_domain.get()):
             return False
@@ -12422,6 +12484,10 @@ class Application():
             [5] Cylinder buckling data
         :return:
         '''
+        if self._line_is_active and self._uses_visible_structure_inputs(
+                pasted_structure, multi_return, toggle_multi, cylinder_return) and \
+                not self._structure_input_is_missing() and not self._settle_cone_unit_fault():
+            return  # cancelled: nothing changes
         self._prepare_new_structure_context(multi_return)
 
         if multi_return is not None:
@@ -13774,10 +13840,12 @@ class Application():
             return
 
         try:
-            opened_project = project_application.ProjectOpenService.open_path(
-                target.path,
-                self._build_project_hydration_defaults(),
-            )
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore', cone_unit_fault.ConeUnitFaultWarning)  # shown as a dialog below
+                opened_project = project_application.ProjectOpenService.open_path(
+                    target.path,
+                    self._build_project_hydration_defaults(),
+                )
         except project_application.ProjectPersistenceError as error:
             tk.messagebox.showerror('Open error', str(error))
             return
@@ -13794,6 +13862,9 @@ class Application():
         self._apply_open_project_canvas_scale()
         self._finalize_open_project(open_transfer, target.path)
         self._warn_unsupported_project_settings(target.path)
+        faulty = cone_unit_fault.faulty_in_lines(self._line_to_struc)
+        if faulty:
+            tk.messagebox.showwarning('Saved with a unit fault', cone_unit_fault.message(faulty))
 
     def _warn_unsupported_project_settings(self, path):
         if solver_feedback.BETA_SUPPORTED:

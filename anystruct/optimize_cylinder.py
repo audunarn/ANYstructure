@@ -11,8 +11,10 @@ from multiprocessing import cpu_count
 
 try:
     from anystruct import solver_feedback
+    from anystruct import cone_unit_fault
 except ModuleNotFoundError:
     from ANYstructure.anystruct import solver_feedback
+    from ANYstructure.anystruct import cone_unit_fault
 try:
     import anystruct.main_application as main_application
     import anystruct.optimize as op
@@ -1630,6 +1632,20 @@ class CreateOptimizeCylinderWindow():
 
         if not solver_feedback.may_install(self.app, [self._made_for], self.app._active_line):
             return
+
+        cylinder = self.app._line_to_struc[self.app._active_line][5]
+        if cone_unit_fault.cylinder_has_fault(cylinder):
+            choice = cone_unit_fault.ask(self.app._active_line, cylinder.get_main_properties(),
+                                         cylinder.ShellObj.get_main_properties())
+            if choice is None:
+                return
+            cone_unit_fault.settle_cylinder(cylinder, choice)
+            if choice == 'stresses':  # the search used the forces as saved, which are now others
+                messagebox.showinfo(title='Nothing to return', message='The line now has the forces of its stresses. '
+                                    'The search used the saved forces, so nothing is installed: search again.')
+                self.app.update_frame()
+                self._frame.destroy()
+                return
 
         try:
             self.app.on_close_opt_cyl_window(self._opt_results)

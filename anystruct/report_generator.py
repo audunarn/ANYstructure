@@ -27,12 +27,14 @@ try:
     import anystruct.line_structure as line_structure
     from anystruct.semianalytical_design import design_usage_note
     from anystruct import solver_feedback
+    from anystruct import cone_unit_fault
 except ModuleNotFoundError:
     import ANYstructure.anystruct.example_data as test
     import ANYstructure.anystruct.helper as hlp
     import ANYstructure.anystruct.line_structure as line_structure
     from ANYstructure.anystruct.semianalytical_design import design_usage_note
     from ANYstructure.anystruct import solver_feedback
+    from ANYstructure.anystruct import cone_unit_fault
 
 
 _TEXT_X, _TEXT_FONT, _TEXT_SIZE = 30, 'Helvetica-Oblique', 10
@@ -1061,7 +1063,10 @@ class LetterMaker(object):
             ('TEXTFONT', (0, 4), (-1, 4), 'Times-Bold'),
         ]))
 
-        return [t]
+        faulty = [line for line, _, _ in cone_unit_fault.faulty_in_lines(self.data.line_bundles)] \
+            if cylinders else []
+        return [t] + [Paragraph(line + ': ' + cone_unit_fault.NOTE, getSampleStyleSheet()['Normal'])
+                      for line in faulty]
 
 
 if __name__ == '__main__':

@@ -17,6 +17,7 @@ try:
         ProjectSaveService,
     )
     from anystruct.project_state import ProjectState
+    from anystruct import cone_unit_fault
     from anystruct.report_generator import LetterMaker
     import anystruct.fe_plate_fields as fe_plate_fields
 except ModuleNotFoundError:
@@ -35,6 +36,7 @@ except ModuleNotFoundError:
         ProjectSaveService,
     )
     from ANYstructure.anystruct.project_state import ProjectState
+    from ANYstructure.anystruct import cone_unit_fault
     from ANYstructure.anystruct.report_generator import LetterMaker
     import ANYstructure.anystruct.fe_plate_fields as fe_plate_fields
 
@@ -51,7 +53,9 @@ def _optimize_module():
 
 def load_project_state(path):
     """Load an ANYstructure project file into canonical project state."""
-    return ProjectPersistenceService.load_state_from_path(path)
+    state = ProjectPersistenceService.load_state_from_path(path)
+    cone_unit_fault.warn(cone_unit_fault.faulty_in_properties(state.shell_structures))
+    return state
 
 
 def save_project_state(project_state, path):
