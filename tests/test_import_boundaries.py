@@ -37,9 +37,10 @@ def test_module_imports(module_name):
 
 
 @pytest.mark.parametrize("module_name", CORE_MODULES)
-def test_core_module_imports_without_tkinter_side_effect(module_name):
-    sys.modules.pop("tkinter", None)
-    sys.modules.pop("_tkinter", None)
+def test_core_module_imports_without_tkinter_side_effect(module_name, monkeypatch):
+    # Put back afterwards: later tests would get a second tkinter, without its loaded submodules.
+    monkeypatch.delitem(sys.modules, "tkinter", raising=False)
+    monkeypatch.delitem(sys.modules, "_tkinter", raising=False)
 
     importlib.import_module(module_name)
 
