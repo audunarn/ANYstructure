@@ -3183,7 +3183,7 @@ def _with_ring_profile(candidates, cylinder, heavy):
     The candidates of the ring stiffeners, or of the heavy ring frames, with what the bounds do not hold: the profile
     type of the cylinder's rings, which the search does not change, and the pitch of the heavy frames.
     '''
-    part = cylinder.RingFrameObj if heavy else cylinder.RingStfObj
+    part = getattr(cylinder, 'RingFrameObj' if heavy else 'RingStfObj', None)
     if part is None:
         return candidates
     pitch = getattr(cylinder, 'length_between_girders', None) or 0
