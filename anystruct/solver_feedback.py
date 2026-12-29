@@ -493,10 +493,11 @@ def input_held(window):
     widgets = ['.']
     for path in widgets:  # grows
         widgets.extend(holder.tk.splitlist(call('winfo', 'children', path)))
-    tags = {tag: call('bind', tag, '<MouseWheel>') for path in widgets for tag in (path, call('winfo', 'class', path))}
-    wheel = {tag: script for tag, script in tags.items() if script}
+    tags = {'all', *widgets, *(call('winfo', 'class', path) for path in widgets)}
+    wheel = {tag: script for tag in tags if (script := call('bind', tag, '<MouseWheel>'))}
     try:
-        call('grab', 'set', name)
+        with contextlib.suppress(tk.TclError):  # not viewable: then nothing can be clicked either
+            call('grab', 'set', name)
         call('focus', name)
         holder.bindtags(('input held',))  # has no bindings
         for tag in wheel:

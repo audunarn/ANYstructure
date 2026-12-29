@@ -293,6 +293,27 @@ def _run_and_close(tk, app, monkeypatch, close):
 
 
 @pytest.mark.gui
+def test_a_run_goes_on_where_no_grab_can_be_had(application, monkeypatch):
+    tk, app = application
+    window = r4._single_window(tk, app, 'line3', r4.PRESCRIPTIVE, True)
+    r4._set_bounds(window, 28)
+    call = window._frame.tk.call
+
+    class Interpreter:  # as Tk on other systems for a window that is not on the screen
+        def __getattr__(self, name):
+            return getattr(app._parent.tk, name)
+
+        def call(self, *args):
+            if args[:2] == ('grab', 'set'):
+                raise tk.TclError('grab failed: window not viewable')
+            return call(*args)
+
+    window.run_button.tk = Interpreter()
+    window.run_optimizaion()
+    assert window._opt_results[0] is not None and window.run_button.cget('state') == 'normal'
+
+
+@pytest.mark.gui
 def test_the_main_window_can_be_closed_during_a_run(application, monkeypatch):
     tk, app = application
     saved = []
