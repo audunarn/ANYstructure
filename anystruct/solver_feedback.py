@@ -372,7 +372,7 @@ def modal_child(child, owner):
     def restore(event):
         if event.widget is child:
             try:
-                if not owner.tk.call('grab', 'current', '.'):  # a running search has it (input_held)
+                if str(owner.tk.call('grab', 'current', '.')) in ('', str(child)):  # else a running search has it
                     owner.grab_set()
             except tk.TclError:
                 pass  # the optimiser window is closing too
